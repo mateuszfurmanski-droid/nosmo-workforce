@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import JSZip from "jszip";
 
 type Evidence = {
   id: string; site: string; object: string; note: string;
@@ -90,7 +91,7 @@ export default function SiteEvidence() {
     if (!file) return;
     setMessage(""); setError("");
     if (!file.type.startsWith("image/") || file.size > 25 * 1024 * 1024 || !file.size) {
-      setError("Select an image up to 25 MB."); return;
+      setError("Select an image up to 25 MB."); setPhoto(null); locationRequest.current += 1; setLocating(false); setLocation(undefined); return;
     }
     locationRequest.current += 1; setLocating(false); setLocation(undefined); setPhoto(file);
   }
@@ -135,6 +136,25 @@ export default function SiteEvidence() {
     const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
     const a=document.createElement("a"); a.href=url; a.download="nosmo-site-evidence-register.json"; document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
+  async function exportPack() {
+    if (!filtered.length || pending.current) return;
+    pending.current = true; setBusy(true); setError(""); setMessage("");
+    try {
+      const zip = new JSZip();
+      const manifest = filtered.map(({photo,...metadata})=>{
+        const extension = photo.type === "image/png" ? "png" : photo.type === "image/jpeg" ? "jpg" : photo.type === "image/webp" ? "webp" : "bin";
+        const path = "photos/"+metadata.id+"."+extension;
+        zip.file(path,photo);
+        return {...metadata,path,bytes:photo.size,mimeType:photo.type};
+      });
+      zip.file("manifest.json",JSON.stringify({schema:"nosmo.site-evidence-pack.v1",exportedAt:new Date().toISOString(),records:manifest},null,2));
+      const blob=await zip.generateAsync({type:"blob"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="nosmo-site-evidence.zip";document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+      setMessage("Evidence pack prepared for download. Share only with authorised recipients.");
+    } catch {setError("Evidence pack could not be prepared. Download originals individually.");}
+    finally {pending.current=false;setBusy(false);}
+  }
   const fieldStyle = {display:"grid",gap:4,marginTop:10};
   const inputStyle = {width:"100%",minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)",boxSizing:"border-box" as const};
   return <div aria-label="Site photo evidence">
@@ -155,6 +175,7 @@ export default function SiteEvidence() {
     <h3>Site gallery ({records.length})</h3>
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
     <button type="button" disabled={!filtered.length || busy} onClick={exportRegister}>Export register (JSON, metadata only)</button>
+    <button type="button" disabled={!filtered.length || busy} onClick={exportPack}>Export photos and register (ZIP)</button>
     {ready && !filtered.length && <p>No saved photos for this selection.</p>}
     {filtered.map(row=><article key={row.id} style={{marginTop:12,padding:10,border:"1px solid var(--line)",borderRadius:8,overflowWrap:"anywhere"}}>
       <Photo blob={row.photo} alt={row.object || row.site}/>
