@@ -9,6 +9,7 @@ import {
 } from "./search-v2";
 import "./camera.css";
 import SiteEvidence from "./site-evidence";
+import SiteSafety from "./site-safety";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -1343,6 +1344,7 @@ export default function Home() {
     [searchModal, setSearchModal] = useState(false),
     [askNexusModal, setAskNexusModal] = useState(false),
     [workCameraModal, setWorkCameraModal] = useState(false),
+    [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
     [searchStep, setSearchStep] = useState<"criteria" | "found">("criteria"),
     [profileModal, setProfileModal] = useState(false),
@@ -3477,6 +3479,7 @@ export default function Home() {
                   </span>
                 </label>
                 <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
@@ -3930,6 +3933,14 @@ export default function Home() {
               </>}
               {globalSearchKind === "Tools & materials" && <div className="merchant-results">{[{name:"Screwfix",url:"https://www.screwfix.com/search?search="},{name:"Toolstation",url:"https://www.toolstation.com/search?q="},{name:"Wickes",url:"https://www.wickes.co.uk/search?text="}].map((merchant) => <article key={merchant.name}><Building2/><div><b>{merchant.name}</b><small>Check live price and availability</small></div><button onClick={() => openExternal(merchant.url + encodeURIComponent(query))}>Open <ExternalLink/></button></article>)}</div>}
             </div>}
+          </section>
+        </div>
+      )}
+      {siteSafetyModal && (
+        <div className="backdrop" onMouseDown={()=>setSiteSafetyModal(false)}>
+          <section className="work-camera-modal" onMouseDown={e=>e.stopPropagation()}>
+            <header><div><small>NOSMO SITE SAFETY</small><h2>Safety records</h2></div><button aria-label="Close Site Safety" onClick={()=>setSiteSafetyModal(false)}><X/></button></header>
+            <SiteSafety/>
           </section>
         </div>
       )}
