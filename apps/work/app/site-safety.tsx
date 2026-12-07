@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import {downloadSiteReport,renderSiteReport,type ReportItem} from "./site-report";
 
 type Kind = "inspection" | "near-miss" | "toolbox-talk" | "rams-review";
 type Status = "draft";
-type SafetyRecord = { id:string; site:string; kind:Kind; title:string; details:string; action:string; owner:string; status:Status; recordedAt:string; };
+type SafetyRecord = { id:string; site:string; kind:Kind; title:string; details:string; action:string; owner:string; status:Status; recordedAt:string; updatedAt?:string; };
 const labels: Record<Kind,string> = {"inspection":"Inspection / snag","near-miss":"Near miss / incident","toolbox-talk":"Toolbox Talk record","rams-review":"RAMS review record"};
 const KEY = "nosmo-local-safety-records-v1";
 function readRecords(): SafetyRecord[] {
@@ -27,6 +28,8 @@ export default function SiteSafety() {
   const [owner,setOwner]=useState("");
   const [rows,setRows]=useState<SafetyRecord[]>([]);
   const [ready,setReady]=useState(false);
+  const [filter,setFilter]=useState("");
+  const [editing,setEditing]=useState<string|null>(null);
   const [message,setMessage]=useState("");
   const [error,setError]=useState("");
   const busy=useRef(false);
@@ -35,11 +38,19 @@ export default function SiteSafety() {
     if(!ready || busy.current || !site.trim() || !title.trim() || !details.trim())return;
     busy.current=true;setError("");setMessage("");
     try{
-      const record:SafetyRecord={id:crypto.randomUUID(),site:site.trim(),kind,title:title.trim(),details:details.trim(),action:action.trim(),owner:owner.trim(),status:"draft",recordedAt:new Date().toISOString()};
-      const next=[record,...readRecords()];writeRecords(next);setRows(next);setTitle("");setDetails("");setAction("");setOwner("");setMessage("Draft saved locally. No one has been notified.");
+      const existing=readRecords();const previous=existing.find(row=>row.id===editing);
+      if(editing&&!previous)throw new Error("Draft no longer exists");
+      const stamp=new Date().toISOString();
+      const record:SafetyRecord={id:previous?.id??crypto.randomUUID(),site:site.trim(),kind,title:title.trim(),details:details.trim(),action:action.trim(),owner:owner.trim(),status:"draft",recordedAt:previous?.recordedAt??stamp,updatedAt:stamp};
+      const next=[record,...existing.filter(row=>row.id!==record.id)];writeRecords(next);setRows(next);setEditing(null);setTitle("");setDetails("");setAction("");setOwner("");setMessage("Draft saved locally. No one has been notified.");
     }catch{setError("Draft could not be saved. Try again or retain your notes elsewhere.");}
     finally{busy.current=false;}
   }
+  function cancelEdit(){setEditing(null);setTitle("");setDetails("");setAction("");setOwner("");}
+  function edit(row:SafetyRecord){setEditing(row.id);setSite(row.site);setKind(row.kind);setTitle(row.title);setDetails(row.details);setAction(row.action);setOwner(row.owner);setMessage("");setError("");}
+  function remove(id:string){if(!ready||!window.confirm("Delete this local safety draft permanently?"))return;try{const next=readRecords().filter(row=>row.id!==id);writeRecords(next);setRows(next);if(editing===id)cancelEdit();setMessage("Local draft deleted.");setError("");}catch{setError("Draft could not be deleted.");}}
+  const filtered=rows.filter(row=>!filter||row.site===filter);
+  function exportReport(){const items:ReportItem[]=filtered.map(row=>({heading:row.title,fields:[["Status","DRAFT — NOT APPROVED"],["Type",labels[row.kind]],["Site",row.site],["Recorded",row.recordedAt],["Last edited",row.updatedAt??row.recordedAt],["Details",row.details],["Follow-up",row.action||"Not specified"],["Proposed responsible role",row.owner||"Not specified"],["Record ID",row.id]]}));downloadSiteReport(renderSiteReport("Site Safety drafts","Unapproved working notes. Not formal incident reports, signed training records, approved RAMS or proof of compliance.",items,new Date().toISOString()),"nosmo-safety-drafts.html");}
   const field={display:"grid",gap:4,marginTop:10};
   const input={width:"100%",boxSizing:"border-box" as const,minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)"};
   return <section aria-label="Site Safety draft register">
@@ -50,12 +61,16 @@ export default function SiteSafety() {
     <label style={field}>{kind==="rams-review"?"Document version, hazards and controls to review":kind==="toolbox-talk"?"Topic and attendance notes (not signatures)":kind==="near-miss"?"What happened, immediate response and who was informed":"Observation / defect / condition"}<textarea style={input} rows={4} maxLength={4000} value={details} onChange={e=>setDetails(e.target.value)}/></label>
     <label style={field}>Follow-up action (optional)<textarea style={input} rows={2} maxLength={1500} value={action} onChange={e=>setAction(e.target.value)}/></label>
     <label style={field}>Proposed responsible role (optional)<input style={input} maxLength={120} value={owner} onChange={e=>setOwner(e.target.value)}/></label>
-    <button type="button" className="camera-save" disabled={!ready||!site.trim()||!title.trim()||!details.trim()} onClick={save}>Save local draft</button>
+    <button type="button" className="camera-save" disabled={!ready||!site.trim()||!title.trim()||!details.trim()} onClick={save}>{editing?"Update local draft":"Save local draft"}</button>
+    {editing&&<button type="button" onClick={cancelEdit}>Cancel edit</button>}
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
     <h3>Saved safety drafts ({rows.length})</h3>
-    <button type="button" disabled={!rows.length} onClick={()=>download(rows)}>Export drafts (JSON)</button>
-    {rows.map(row=><article key={row.id} style={{border:"1px solid var(--line)",padding:10,marginTop:10,overflowWrap:"anywhere"}}>
+    <label style={field}>Filter by site<select style={input} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(rows.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
+    <button type="button" disabled={!filtered.length} onClick={()=>download(filtered)}>Export drafts (JSON)</button>
+    <button type="button" disabled={!filtered.length} onClick={exportReport}>Printable safety report / Save as PDF</button>
+    {filtered.map(row=><article key={row.id} style={{border:"1px solid var(--line)",padding:10,marginTop:10,overflowWrap:"anywhere"}}>
       <strong>{row.title}</strong><p>{labels[row.kind]} · {row.site} · DRAFT</p><p>{new Date(row.recordedAt).toLocaleString()}</p><p>{row.details}</p>{row.action&&<p>Follow-up: {row.action}</p>}{row.owner&&<p>Proposed owner: {row.owner}</p>}
+      <button type="button" onClick={()=>edit(row)}>Edit draft</button> <button type="button" onClick={()=>remove(row.id)}>Delete draft</button>
     </article>)}
   </section>;
 }
