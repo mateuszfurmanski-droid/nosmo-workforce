@@ -8,6 +8,8 @@ import {
   mergeUniqueVacancies,
 } from "./search-v2";
 import "./camera.css";
+import SiteEvidence from "./site-evidence";
+import SiteSafety from "./site-safety";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -287,9 +289,6 @@ type FileSystemFileHandleLike = {
 type FileSystemDirectoryHandleLike = {
   getDirectoryHandle: (name: string, options: { create: boolean }) => Promise<FileSystemDirectoryHandleLike>;
   getFileHandle: (name: string, options: { create: boolean }) => Promise<FileSystemFileHandleLike>;
-};
-type DirectoryPickerWindow = Window & {
-  showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<FileSystemDirectoryHandleLike>;
 };
 type DocumentCategory = "All" | "CVs" | "Cards & licences" | "Certificates & training" | "ID / Right to Work" | "Other";
 type NexusDocumentCategory = Exclude<DocumentCategory, "All">;
@@ -1345,8 +1344,7 @@ export default function Home() {
     [searchModal, setSearchModal] = useState(false),
     [askNexusModal, setAskNexusModal] = useState(false),
     [workCameraModal, setWorkCameraModal] = useState(false),
-    [workPhoto, setWorkPhoto] = useState<File | null>(null),
-    [cameraMessage, setCameraMessage] = useState(""),
+    [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
     [searchStep, setSearchStep] = useState<"criteria" | "found">("criteria"),
     [profileModal, setProfileModal] = useState(false),
@@ -1585,34 +1583,6 @@ export default function Home() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.skin = themePreset;
   }, [theme, themePreset]);
-  async function saveWorkPhoto() {
-    if (!workPhoto) return;
-    const stamp = new Date().toISOString().replaceAll(":", "-").replace(".", "-");
-    const extension = workPhoto.name.split(".").pop() || "jpg";
-    const filename = `NOSMO-work-${stamp}.${extension}`;
-    try {
-      const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
-      if (picker) {
-        const chosenFolder = await picker({ mode: "readwrite" });
-        const workFolder = await chosenFolder.getDirectoryHandle("NOSMO Work Photos", { create: true });
-        const fileHandle = await workFolder.getFileHandle(filename, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(workPhoto);
-        await writable.close();
-        setCameraMessage("Saved in NOSMO Work Photos.");
-        return;
-      }
-      const url = URL.createObjectURL(workPhoto);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(url);
-      setCameraMessage("Saved through Downloads. Move it to your NOSMO Work Photos folder.");
-    } catch (error) {
-      if ((error as Error).name !== "AbortError") setCameraMessage("The photo was not saved. Choose the work folder and try again.");
-    }
-  }
   function configureGoogleDrive() {
     localStorage.setItem("nosmo-drive-setup", "started");
     setDriveSetupState("started");
@@ -3508,7 +3478,8 @@ export default function Home() {
                     />
                   </span>
                 </label>
-                <button type="button" className="nexus-command-module" onClick={()=>{setWorkPhoto(null);setCameraMessage("");setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
@@ -3965,6 +3936,14 @@ export default function Home() {
           </section>
         </div>
       )}
+      {siteSafetyModal && (
+        <div className="backdrop" onMouseDown={()=>setSiteSafetyModal(false)}>
+          <section className="work-camera-modal" onMouseDown={e=>e.stopPropagation()}>
+            <header><div><small>NOSMO SITE SAFETY</small><h2>Safety records</h2></div><button aria-label="Close Site Safety" onClick={()=>setSiteSafetyModal(false)}><X/></button></header>
+            <SiteSafety/>
+          </section>
+        </div>
+      )}
       {workCameraModal && (
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
           <section className="work-camera-modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -3972,11 +3951,8 @@ export default function Home() {
             <p>Take photos of site progress, defects, documents, materials or tools. Nothing is uploaded to NOSMO.</p>
             {driveSetupState === "ask" && <div className="drive-setup-question"><img src="/app-icons/drive.svg" alt="Google Drive"/><div><b>Configure Google Drive?</b><p>You can keep a separate cloud copy of your NOSMO work photos.</p></div><div className="drive-setup-actions"><button onClick={configureGoogleDrive}>Yes, configure now</button><button onClick={remindDriveLater}>Remind me later</button></div></div>}
             {driveSetupState === "started" && <div className="drive-setup-status"><img src="/app-icons/drive.svg" alt=""/><span>Google Drive setup was opened. Photos stay local until a real connection is confirmed.</span></div>}
-            <label className="camera-capture"><Camera/>Take a work photo<input type="file" accept="image/*" capture="environment" onChange={(e)=>{setWorkPhoto(e.target.files?.[0] || null);setCameraMessage("")}}/></label>
-            {workPhoto && <div className="camera-file"><img src={URL.createObjectURL(workPhoto)} alt="Work photo preview"/><div><b>{workPhoto.name}</b><small>Ready to save locally</small></div></div>}
-            {workPhoto && <button className="camera-save" onClick={saveWorkPhoto}><FolderOpen/>Save to NOSMO Work Photos</button>}
-            {cameraMessage && <div className="camera-message"><Check/>{cameraMessage}</div>}
-            <small className="camera-privacy"><ShieldCheck/>The browser asks before accessing a folder. Photos are never mixed with applications or shared automatically.</small>
+            <SiteEvidence/>
+            <small className="camera-privacy"><ShieldCheck/>Photos are stored locally in this browser. Download important originals before clearing app data; no automatic sharing.</small>
           </section>
         </div>
       )}

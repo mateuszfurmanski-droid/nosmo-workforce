@@ -95,7 +95,53 @@ try:
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
-    assert len(driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')) == 4
+    assert len(driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')) == 5
+
+    def open_tool(name, selector):
+        driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
+        wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
+        button = next(b for b in driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module') if name in b.text)
+        driver.execute_script("arguments[0].click()", button)
+        return wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, selector))
+
+    gallery_selector = '[aria-label="Site photo evidence"]'
+    gallery = open_tool("Work Camera", gallery_selector)
+    fixture = ARTIFACTS / "test-site-evidence.png"
+    import base64
+    fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
+    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
+    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    gallery.find_element(By.CSS_SELECTOR, "textarea").send_keys("QA evidence")
+    upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
+    driver.execute_script("arguments[0].style.display='block'", upload)
+    upload.send_keys(str(fixture.resolve()))
+    save = gallery.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Saved on this device." in gallery.text)
+    driver.refresh()
+    settled()
+    gallery = open_tool("Work Camera", gallery_selector)
+    wait.until(lambda browser: "Door D-017" in gallery.text)
+    assert "QA evidence" in gallery.text
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
+
+    safety_selector = '[aria-label="Site Safety draft register"]'
+    safety = open_tool("Site Safety", safety_selector)
+    fields = safety.find_elements(By.CSS_SELECTOR, "input")
+    fields[0].send_keys("QA Site A")
+    fields[1].send_keys("QA inspection")
+    safety.find_elements(By.CSS_SELECTOR, "textarea")[0].send_keys("QA observation")
+    save = safety.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Draft saved locally" in safety.text)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    wait.until(lambda browser: "QA inspection" in safety.text)
+    assert "DRAFT" in safety.text
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Safety"]').click()
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[4].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".settings-version"))
