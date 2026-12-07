@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import JSZip from "jszip";
+import {downloadSiteReport,renderSiteReport,reportPhoto,type ReportItem} from "./site-report";
 
 type Evidence = {
   id: string; site: string; object: string; note: string;
@@ -155,6 +156,23 @@ export default function SiteEvidence() {
     } catch {setError("Evidence pack could not be prepared. Download originals individually.");}
     finally {pending.current=false;setBusy(false);}
   }
+  async function exportReport() {
+    if (!filtered.length || pending.current) return;
+    pending.current=true;setBusy(true);setError("");setMessage("");
+    try {
+      const items:ReportItem[]=[];
+      for(const row of filtered) {
+        const fields:ReportItem["fields"]=[["Site",row.site],["Object / location",row.object || "Not specified"],["Category",row.category ?? "progress"],["Recorded",row.recordedAt],["Notes",row.note || "None"],["Evidence ID",row.id]];
+        if(row.location) fields.push(["GPS at tagging",row.location.latitude+", "+row.location.longitude+" (accuracy "+Math.round(row.location.accuracy)+" m; "+row.location.measuredAt+")"]);
+        let image:string|undefined;
+        try { image=await reportPhoto(row.photo); } catch {fields.push(["Image","Preview unavailable; original retained in the evidence pack."]);}
+        items.push({heading:row.object || row.site,fields,image});
+      }
+      downloadSiteReport(renderSiteReport("Site photo report","Selected records, as recorded on this device. GPS, if included, is location at tagging, not independently verified capture location. Images are previews; use the ZIP for originals.",items,new Date().toISOString()),"nosmo-site-photo-report.html");
+      setMessage("Printable report prepared. Open the downloaded file and choose Print / Save as PDF.");
+    }catch{setError("Report could not be generated. Try exporting fewer records.");}
+    finally{pending.current=false;setBusy(false);}
+  }
   const fieldStyle = {display:"grid",gap:4,marginTop:10};
   const inputStyle = {width:"100%",minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)",boxSizing:"border-box" as const};
   return <div aria-label="Site photo evidence">
@@ -176,6 +194,7 @@ export default function SiteEvidence() {
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
     <button type="button" disabled={!filtered.length || busy} onClick={exportRegister}>Export register (JSON, metadata only)</button>
     <button type="button" disabled={!filtered.length || busy} onClick={exportPack}>Export photos and register (ZIP)</button>
+    <button type="button" disabled={!filtered.length || busy} onClick={exportReport}>Printable photo report / Save as PDF</button>
     {ready && !filtered.length && <p>No saved photos for this selection.</p>}
     {filtered.map(row=><article key={row.id} style={{marginTop:12,padding:10,border:"1px solid var(--line)",borderRadius:8,overflowWrap:"anywhere"}}>
       <Photo blob={row.photo} alt={row.object || row.site}/>
