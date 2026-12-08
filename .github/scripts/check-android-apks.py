@@ -1,19 +1,34 @@
 from argparse import ArgumentParser
 from pathlib import Path
+import re
 import subprocess
 from zipfile import ZipFile
 
 
-def verify_apk(apk, tools, package, icon, activity):
+def verify_version_code(package_line, package, play_version_code):
+    match = re.search(r"\bversionCode='([0-9]+)'(?:\s|$)", package_line)
+    if match is None:
+        raise SystemExit(f"{package}: could not read the APK versionCode")
+    version_code = int(match[1])
+    if version_code <= play_version_code:
+        raise SystemExit(
+            f"{package}: APK versionCode {version_code} must exceed the recorded "
+            f"Google Play versionCode {play_version_code}"
+        )
+
+
+def verify_apk(apk, tools, package, icon, activity, play_version_code):
     metadata = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
-    assert f"package: name='{package}'" in metadata, metadata.splitlines()[0]
+    package_line = next((line for line in metadata.splitlines() if line.startswith("package: ")), "")
+    assert package_line.startswith(f"package: name='{package}' "), package_line
+    verify_version_code(package_line, package, play_version_code)
     assert "targetSdkVersion:'36'" in metadata, f"{package}: incorrect target SDK"
     assert icon in metadata, f"{package}: incorrect launcher icon"
     assert f"launchable-activity: name='{activity}'" in metadata
     assert "ACCESS_BACKGROUND_LOCATION" not in metadata
     assert "READ_CONTACTS" not in metadata and "READ_MEDIA_" not in metadata
     subprocess.run([tools / "apksigner", "verify", "--verbose", apk], check=True)
-    print(metadata.splitlines()[0])
+    print(package_line)
 
 
 def check_bundles(worker, agency, agency_public):
@@ -36,8 +51,15 @@ def main():
     cli.add_argument("agency", type=Path)
     cli.add_argument("agency_public", type=Path)
     args = cli.parse_args()
-    verify_apk(args.worker, args.build_tools, "tech.nosmo.work", "nexus_brain_launcher.png", "tech.nosmo.work.MainActivity")
-    verify_apk(args.agency, args.build_tools, "tech.nosmo.agency", "agency_launcher.xml", "tech.nosmo.agency.AgencyActivity")
+    # Google Play internal-test versions recorded in docs/pilot/NOSMO-Yorkshire-Pilot.md.
+    verify_apk(
+        args.worker, args.build_tools, "tech.nosmo.work", "nexus_brain_launcher.png",
+        "tech.nosmo.work.MainActivity", play_version_code=10217,
+    )
+    verify_apk(
+        args.agency, args.build_tools, "tech.nosmo.agency", "agency_launcher.xml",
+        "tech.nosmo.agency.AgencyActivity", play_version_code=10049,
+    )
     check_bundles(args.worker, args.agency, args.agency_public)
 
 

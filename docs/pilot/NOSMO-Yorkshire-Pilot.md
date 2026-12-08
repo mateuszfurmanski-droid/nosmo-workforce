@@ -7,6 +7,8 @@
 | NOSMO Work | `tech.nosmo.work` | 1.0218 (10218), API 36 | 1.0217 (10217) |
 | NOSMO Agency | `tech.nosmo.agency` | 1.0051 (10051), API 36 | 1.0049 (10049) |
 
+CI porównuje kody z metadanych APK z powyższym stanem Google Play zapisanym w `.github/scripts/check-android-apks.py`. Przed przygotowaniem podpisanych AAB sprawdź najnowsze kody we wszystkich ścieżkach każdego pakietu i zaktualizuj wartości w dokumentacji oraz weryfikatorze.
+
 [Draft PR #34](https://github.com/mateuszfurmanski-droid/nosmo-workforce/pull/34) jest wspólną gałęzią testów. [PR #25](https://github.com/mateuszfurmanski-droid/nosmo-workforce/pull/25) pozostaje punktem odniesienia dla Folda. Kandydat obejmuje PR #26–33. PR #18 pozostaje otwarty i ma konflikt z główną gałęzią. W Nexus MVP PR #192 i #193 dotyczą odbioru szkiców z Workera. SOS ma osobne repozytorium i pakiet.
 
 Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiają tryb lokalny z wyłączonym dostępem do API pilotażowego. Test osobnego wdrożenia backendów, natywne logowanie i podpisanie AAB są warunkami uruchomienia testów zewnętrznych. Nie przekazuj testującym debug APK jako aktualizacji instalacji z Play. Skorzystaj z emulatora lub osobnego urządzenia/profilu testowego, aby uniknąć konfliktu różnych certyfikatów podpisu.
