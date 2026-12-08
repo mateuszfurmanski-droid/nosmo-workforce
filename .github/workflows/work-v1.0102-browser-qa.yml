@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - worker-gallery-review-p1
+      - worker-safety-actions-p1
     paths:
       - apps/work/**
       - .github/scripts/worker-browser-qa.py
