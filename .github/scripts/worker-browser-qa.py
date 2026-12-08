@@ -181,6 +181,16 @@ try:
     fields[0].send_keys("QA Site A")
     fields[1].send_keys("QA inspection")
     safety.find_elements(By.CSS_SELECTOR, "textarea")[0].send_keys("QA observation")
+    safety.find_elements(By.CSS_SELECTOR, "textarea")[1].send_keys("QA replace bracket")
+    safety.find_elements(By.CSS_SELECTOR, "input")[2].send_keys("Supervisor")
+    # Set a deterministic past date through the native input setter, triggering React's change.
+    due = safety.find_element(By.CSS_SELECTOR, 'input[type="date"]')
+    driver.execute_script("""
+      const input=arguments[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2020-01-01');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    """,due)
     save = safety.find_element(By.CSS_SELECTOR, ".camera-save")
     wait.until(lambda browser: save.is_enabled())
     driver.execute_script("arguments[0].click()", save)
@@ -190,6 +200,22 @@ try:
     safety = open_tool("Site Safety", safety_selector)
     wait.until(lambda browser: "QA inspection" in safety.text)
     assert "DRAFT" in safety.text
+    assert "Overdue: 1" in safety.text
+    draft = safety.find_element(By.TAG_NAME, "article")
+    driver.execute_script("arguments[0].click()",draft.find_element(By.XPATH,".//button[.='Edit draft']"))
+    progress = safety.find_element(By.CSS_SELECTOR,"fieldset select")
+    Select(progress).select_by_value("reported-done")
+    save = safety.find_element(By.CSS_SELECTOR,".camera-save")
+    driver.execute_script("arguments[0].click()",save)
+    wait.until(lambda browser: "Describe what was done" in safety.text)
+    safety.find_element(By.CSS_SELECTOR,"fieldset textarea").send_keys("QA replacement recorded")
+    driver.execute_script("arguments[0].click()",save)
+    wait.until(lambda browser: "Reported done (unverified): 1" in safety.text)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    wait.until(lambda browser: "QA replacement recorded" in safety.text)
+    assert "DRAFT" in safety.text and "Reported done — not verified" in safety.text
     driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Safety"]').click()
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[4].click()
