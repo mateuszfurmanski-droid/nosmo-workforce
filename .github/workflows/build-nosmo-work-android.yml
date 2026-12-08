@@ -11,6 +11,7 @@ on:
       - apps/agency/runtime/public/**
       - packages/shared/android/**
       - .github/scripts/check-android-apks.py
+      - .github/scripts/android-pilot-offline-smoke.py
       - .github/scripts/test_check_android_apks.py
       - .github/workflows/build-nosmo-work-android.yml
   pull_request:
@@ -22,6 +23,7 @@ on:
       - apps/agency/runtime/public/**
       - packages/shared/android/**
       - .github/scripts/check-android-apks.py
+      - .github/scripts/android-pilot-offline-smoke.py
       - .github/scripts/test_check_android_apks.py
       - .github/workflows/build-nosmo-work-android.yml
   workflow_dispatch:
@@ -101,3 +103,34 @@ jobs:
           path: apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Install and open both APKs offline on Android API 36
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo 'Android emulator requires a runner with accessible KVM.' >&2
+            exit 1
+          fi
+
+          image='system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "$image"
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name nosmo-pilot --package "$image" --force
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          log="$RUNNER_TEMP/nosmo-emulator.log"
+          "$ANDROID_HOME/emulator/emulator" -avd nosmo-pilot -port 5554 -accel on \
+            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          if ! python3 .github/scripts/android-pilot-offline-smoke.py emulator-5554 \
+            apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
+            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk; then
+            tail -50 "$log"
+            exit 1
+          fi
