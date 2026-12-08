@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {downloadSiteReport,renderSiteReport,type ReportItem} from "./site-report";
+import InspectionChecklist from "./site-inspection-checklist-ui";
+import {appendChecklist} from "./site-inspection-checklist";
 import {ACTION_EMPTY,actionBucket,localDay,validateAction,type ActionTracking,type ActionState} from "./site-safety-actions";
 
 type Kind = "inspection" | "near-miss" | "toolbox-talk" | "rams-review";
@@ -34,6 +36,7 @@ export default function SiteSafety() {
   const [ready,setReady]=useState(false);
   const [filter,setFilter]=useState("");
   const [editing,setEditing]=useState<string|null>(null);
+  const [formRevision,setFormRevision]=useState(0);
   const [message,setMessage]=useState("");
   const [error,setError]=useState("");
   const busy=useRef(false);
@@ -47,12 +50,12 @@ export default function SiteSafety() {
       if(editing&&!previous)throw new Error("Draft no longer exists");
       const stamp=new Date().toISOString();
       const record:SafetyRecord={id:previous?.id??crypto.randomUUID(),site:site.trim(),kind,title:title.trim(),details:details.trim(),action:action.trim(),owner:owner.trim(),status:"draft",recordedAt:previous?.recordedAt??stamp,updatedAt:stamp,tracking:{...tracking,completionNote:tracking.state==="reported-done"?tracking.completionNote.trim():""}};
-      const next=[record,...existing.filter(row=>row.id!==record.id)];writeRecords(next);setRows(next);setEditing(null);setTitle("");setDetails("");setAction("");setOwner("");setTracking(ACTION_EMPTY);setMessage("Draft saved locally. No one has been notified.");
+      const next=[record,...existing.filter(row=>row.id!==record.id)];writeRecords(next);setRows(next);setEditing(null);setFormRevision(v=>v+1);setTitle("");setDetails("");setAction("");setOwner("");setTracking(ACTION_EMPTY);setMessage("Draft saved locally. No one has been notified.");
     }catch{setError("Draft could not be saved. Try again or retain your notes elsewhere.");}
     finally{busy.current=false;}
   }
-  function cancelEdit(){setEditing(null);setTitle("");setDetails("");setAction("");setOwner("");setTracking(ACTION_EMPTY);}
-  function edit(row:SafetyRecord){setEditing(row.id);setSite(row.site);setKind(row.kind);setTitle(row.title);setDetails(row.details);setAction(row.action);setOwner(row.owner);setTracking(row.tracking??ACTION_EMPTY);setMessage("");setError("");}
+  function cancelEdit(){setEditing(null);setFormRevision(v=>v+1);setTitle("");setDetails("");setAction("");setOwner("");setTracking(ACTION_EMPTY);}
+  function edit(row:SafetyRecord){setEditing(row.id);setFormRevision(v=>v+1);setSite(row.site);setKind(row.kind);setTitle(row.title);setDetails(row.details);setAction(row.action);setOwner(row.owner);setTracking(row.tracking??ACTION_EMPTY);setMessage("");setError("");}
   function remove(id:string){if(!ready||!window.confirm("Delete this local safety draft permanently?"))return;try{const next=readRecords().filter(row=>row.id!==id);writeRecords(next);setRows(next);if(editing===id)cancelEdit();setMessage("Local draft deleted.");setError("");}catch{setError("Draft could not be deleted.");}}
   const bucket=(row:SafetyRecord)=>actionBucket(row.action,row.tracking??ACTION_EMPTY,today);
   const scoped=rows.filter(row=>!filter||row.site===filter);
@@ -66,6 +69,7 @@ export default function SiteSafety() {
     <label style={field}>Record type<select style={input} value={kind} onChange={e=>setKind(e.target.value as Kind)}>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
     <label style={field}>Title / reference<input style={input} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)}/></label>
     <label style={field}>{kind==="rams-review"?"Document version, hazards and controls to review":kind==="toolbox-talk"?"Topic and attendance notes (not signatures)":kind==="near-miss"?"What happened, immediate response and who was informed":"Observation / defect / condition"}<textarea style={input} rows={4} maxLength={4000} value={details} onChange={e=>setDetails(e.target.value)}/></label>
+    {kind==="inspection"&&<InspectionChecklist key={formRevision} onApply={text=>{const next=appendChecklist(details,text);setDetails(next);setMessage("Checklist appended to notes. Save the local draft to retain it.");setError("");}}/>}
     <label style={field}>Follow-up action (optional)<textarea style={input} rows={2} maxLength={1500} value={action} onChange={e=>{setAction(e.target.value);if(!e.target.value.trim())setTracking(ACTION_EMPTY);}}/></label>
     <label style={field}>Proposed responsible role (optional)<input style={input} maxLength={120} value={owner} onChange={e=>setOwner(e.target.value)}/></label>
     {action.trim()&&<fieldset style={{marginTop:12,border:"1px solid var(--line)",padding:10}}><legend>Corrective action (draft)</legend>
@@ -83,7 +87,7 @@ export default function SiteSafety() {
     <label style={field}>Filter by action progress<select style={input} value={actionFilter} onChange={e=>setActionFilter(e.target.value)}><option value="">All drafts</option><option value="open">Open / pending</option><option value="overdue">Overdue</option><option value="reported-done">Reported done — not verified</option><option value="none">No action</option></select></label>
     <button type="button" disabled={!filtered.length} onClick={()=>download(filtered)}>Export drafts (JSON v1, Nexus preview)</button>
     <button type="button" disabled={!filtered.length} onClick={()=>download(filtered,true)}>Export full drafts with action progress (JSON v2)</button>
-    <small>Existing Nexus preview reads v1 only; use v2 to retain target dates and progress in the export.</small>
+    <small>Use v2 to retain target dates and progress; v2 import requires the updated Nexus preview. Checklist notes are included in both formats.</small>
     <button type="button" disabled={!filtered.length} onClick={exportReport}>Printable safety report / Save as PDF</button>
     {filtered.map(row=><article key={row.id} style={{border:"1px solid var(--line)",padding:10,marginTop:10,overflowWrap:"anywhere"}}>
       <strong>{row.title}</strong><p>{labels[row.kind]} · {row.site} · DRAFT</p><p>{new Date(row.recordedAt).toLocaleString()}</p><p>{row.details}</p>{row.action&&<p>Follow-up: {row.action}</p>}{row.owner&&<p>Proposed owner: {row.owner}</p>}{row.action&&<p>Action: {bucket(row)==="reported-done"?"Reported done — not verified":bucket(row)}{row.tracking?.dueDate?" · Target "+row.tracking.dueDate:""}</p>}{row.tracking?.completionNote&&<p>Reported completion: {row.tracking.completionNote}</p>}
