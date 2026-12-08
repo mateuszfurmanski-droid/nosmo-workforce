@@ -10,6 +10,7 @@ export default function SitePhotoViewer({blob,alt,onClose}:{blob:Blob;alt:string
   const points=useRef(new Map<number,{x:number;y:number}>());
   const lastTap=useRef<{time:number;x:number;y:number}|null>(null);
   const zoomRef=useRef(1);
+  const lastTouch=useRef(0);
   useEffect(()=>{const next=URL.createObjectURL(blob);setUrl(next);return()=>URL.revokeObjectURL(next);},[blob]);
   function changeZoom(value:number, x?:number,y?:number) {
     const next=clamp(value), previous=zoomRef.current;
@@ -24,6 +25,7 @@ export default function SitePhotoViewer({blob,alt,onClose}:{blob:Blob;alt:string
   }
   function down(e:PointerEvent<HTMLDivElement>){
     if(e.pointerType==="mouse"&&e.button!==0)return;
+    if(e.pointerType!=="mouse")lastTouch.current=Date.now();
     e.currentTarget.setPointerCapture(e.pointerId);
     if(points.current.size===0&&e.pointerType!=="mouse"){
       const t=lastTap.current;
@@ -57,7 +59,7 @@ export default function SitePhotoViewer({blob,alt,onClose}:{blob:Blob;alt:string
     <div ref={viewport} tabIndex={0} aria-label="Zoomable photo, use plus or minus keys"
       style={{overflow:"auto",maxHeight:"52vh",minHeight:100,touchAction:"none",overscrollBehavior:"contain",cursor:zoom>1?"grab":"zoom-in"}}
       onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
-      onDoubleClick={e=>changeZoom(zoomRef.current>1?1:2,e.clientX,e.clientY)}
+      onDoubleClick={e=>{if(Date.now()-lastTouch.current>500)changeZoom(zoomRef.current>1?1:2,e.clientX,e.clientY);}}
       onKeyDown={e=>{if(e.key==="+"||e.key==="="){e.preventDefault();changeZoom(zoomRef.current*1.5);}else if(e.key==="-"){e.preventDefault();changeZoom(zoomRef.current/1.5);}else if(e.key==="0"){e.preventDefault();changeZoom(1);}else if(e.key==="Escape"){e.preventDefault();onClose();}}}>
       {url&&<img src={url} alt={alt} draggable={false} style={{display:"block",width:(zoom*100)+"%",maxWidth:"none",height:"auto",userSelect:"none",pointerEvents:"none"}}/>}
     </div>
