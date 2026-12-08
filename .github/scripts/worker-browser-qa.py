@@ -111,6 +111,8 @@ try:
     fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
     gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
     gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    from selenium.webdriver.support.ui import Select
+    Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("before")
     gallery.find_element(By.CSS_SELECTOR, "textarea").send_keys("QA evidence")
     upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
     driver.execute_script("arguments[0].style.display='block'", upload)
@@ -124,6 +126,30 @@ try:
     gallery = open_tool("Work Camera", gallery_selector)
     wait.until(lambda browser: "Door D-017" in gallery.text)
     assert "QA evidence" in gallery.text
+    inspect = gallery.find_element(By.CSS_SELECTOR, 'button[aria-label="Inspect photo: Door D-017"]')
+    driver.execute_script("arguments[0].click()", inspect)
+    viewer = wait.until(lambda browser: gallery.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
+    driver.execute_script("arguments[0].click()", viewer.find_element(By.CSS_SELECTOR, '[aria-label="Zoom in"]'))
+    wait.until(lambda browser: viewer.find_element(By.TAG_NAME, "output").text == "150%")
+    driver.execute_script("arguments[0].click()", viewer.find_element(By.XPATH, ".//button[.='Close photo']"))
+    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
+    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("after")
+    upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
+    driver.execute_script("arguments[0].style.display='block'", upload)
+    upload.send_keys(str(fixture.resolve()))
+    save = gallery.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Site gallery (2)" in gallery.text)
+    compare = gallery.find_element(By.TAG_NAME, "details")
+    driver.execute_script("arguments[0].open=true", compare)
+    choices = compare.find_elements(By.TAG_NAME, "select")
+    Select(choices[0]).select_by_index(1)
+    wait.until(lambda browser: len(Select(choices[1]).options) == 2)
+    Select(choices[1]).select_by_index(1)
+    wait.until(lambda browser: len(compare.find_elements(By.CSS_SELECTOR, 'img[alt="Before work"], img[alt="After work"]')) == 2)
+    driver.save_screenshot(str(ARTIFACTS / "worker-before-after.png"))
     driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
 
     safety_selector = '[aria-label="Site Safety draft register"]'
