@@ -238,6 +238,38 @@ try:
     safety = open_tool("Site Safety", safety_selector)
     wait.until(lambda browser: "QA frame damage" in safety.text)
     assert "INSPECTION CHECKLIST" in safety.text and "Not checked" in safety.text
+    cert_summary = safety.find_element(By.XPATH, ".//summary[.='Certificate register (draft metadata)']")
+    driver.execute_script("arguments[0].click()", cert_summary)
+    cert = wait.until(lambda browser: safety.find_element(By.CSS_SELECTOR, '[aria-label="Certificate draft register"]'))
+    cert.find_elements(By.TAG_NAME,"input")[0].send_keys("QA Site A")
+    cert.find_elements(By.TAG_NAME,"input")[1].send_keys("QA certificate")
+    cert.find_elements(By.TAG_NAME,"input")[2].send_keys("QA-CERT-001")
+    expiry = cert.find_elements(By.CSS_SELECTOR,'input[type="date"]')[1]
+    driver.execute_script("""
+      const input=arguments[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2020-01-01');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    """,expiry)
+    save_cert = cert.find_element(By.XPATH,".//button[.='Save certificate draft']")
+    wait.until(lambda browser: save_cert.is_enabled())
+    driver.set_network_conditions(offline=True, latency=0, download_throughput=0, upload_throughput=0)
+    driver.execute_script("arguments[0].click()",save_cert)
+    wait.until(lambda browser: "Certificate draft saved locally" in cert.text)
+    assert "Past expiry: 1" in cert.text and "DRAFT — UNVERIFIED" in cert.text
+    driver.set_network_conditions(offline=False, latency=0, download_throughput=-1, upload_throughput=-1)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    driver.execute_script("arguments[0].click()",safety.find_element(By.XPATH,".//summary[.='Certificate register (draft metadata)']"))
+    cert = wait.until(lambda browser: safety.find_element(By.CSS_SELECTOR,'[aria-label="Certificate draft register"]'))
+    wait.until(lambda browser: "QA-CERT-001" in cert.text)
+    assert "Past recorded expiry" in cert.text and "DRAFT — UNVERIFIED" in cert.text
+    Select(cert.find_elements(By.TAG_NAME,"select")[-1]).select_by_value("due-soon")
+    wait.until(lambda browser: not cert.find_elements(By.TAG_NAME,"article"))
+    Select(cert.find_elements(By.TAG_NAME,"select")[-1]).select_by_value("expired")
+    wait.until(lambda browser: cert.find_elements(By.TAG_NAME,"article"))
+    driver.save_screenshot(str(ARTIFACTS/"worker-certificate-drafts.png"))
     driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Safety"]').click()
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[4].click()
