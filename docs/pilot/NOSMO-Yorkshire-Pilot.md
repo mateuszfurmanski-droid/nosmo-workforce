@@ -34,6 +34,8 @@ Krok **Install and open both APKs offline on Android API 36** weryfikuje instala
 
 CI sprawdza zaproszenie, zgodę, dostępność, cofnięcie zgody i import rejestru przez lokalne API Worker i Agency na osobnej bazie PostgreSQL. Używa dwóch fikcyjnych agencji, dwóch pracowników i przygotowanych sesji testowych. Logowanie u dostawców tożsamości i na urządzeniu wymaga osobnej próby na stagingu.
 
+Dopasowanie w Agency wymaga sprawdzenia przy niepotwierdzonych datach lub lokalizacji. Niedostępność i data dostępności późniejsza od rozpoczęcia zlecenia dają status BLOCKED. Scenariusz CI sprawdza powody wyświetlane przy próbie przypisania oraz zapis przypisania kandydata READY w jego agencji.
+
 Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczestnika rezerwowego. Proponowany zakres to 1–2 rekruterów na agencję, 4–6 testerów po stronie Worker i jeden rodzaj zlecenia terminowego. Pierwsze przejście wykorzystuje tylko fikcyjne profile, certyfikaty i CV. Nowe zaproszenia przechowują token we fragmencie linku, a Worker usuwa go z paska adresu przed sprawdzeniem zaproszenia. Kontakt z firmami nastąpi po akceptacji Mateusza.
 
 | Dni | Cel | Dowód |

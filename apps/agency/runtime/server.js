@@ -6,6 +6,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import pg from "pg";
 import { agencyDatabaseOptions } from "./database-options.js";
+import { isCalendarDate } from "./calendar-date.js";
 import * as oidc from "openid-client";
 
 const {Pool}=pg;
@@ -297,16 +298,72 @@ app.post("/api/person-card/agency/v1/requests",async(req,res)=>{
 });
 
 function candidateFactsFromRoster(row){const r=record(row.record_json),a=record(r.availability);return {kind:"roster",id:row.roster_worker_id,name:row.display_name,trade:clean(r.trade,160)||"",location:clean(r.location,180)||"",availability:clean(a.status,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(r.skills),licences:array(r.licences),targetRoles:[],experienceYears:null}}
-function candidateFactsFromConnected(row){const p=record(row.personRecord),w=record(row.workRecord),a=record(w.availability),pref=record(w.preferences);return {kind:"person",id:row.personId,name:row.displayName,trade:clean(pref.primaryTrade,160)||clean(p.primaryRole,160)||"",location:array(pref.locations,8).join(" · ")||clean(p.location,180)||"",availability:clean(a.label,60)||clean(a.status,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(w.skills||pref.skills||p.skills),licences:array(w.licences||w.licenses||pref.licences||p.licences),targetRoles:array(pref.targetRoles),experienceYears:Number.isFinite(Number(p.experienceYears))?Number(p.experienceYears):null}}
-function matchFacts(candidate,requestRow){
-  const details=record(requestRow.details),requiredSkills=array(details.requiredSkills),requiredLicences=array(details.requiredLicences),reasons=[],gaps=[];let blocked=false;
-  const roleTerms=[candidate.trade,...candidate.targetRoles].map(norm);const role=norm(requestRow.role);const roleMatch=roleTerms.some((v)=>v&&(v.includes(role)||role.includes(v)));if(roleMatch)reasons.push(`Trade/role aligns with ${requestRow.role}`);else gaps.push(`Role match to ${requestRow.role} is not explicit`);
-  const loc=norm(candidate.location),targetLoc=norm(requestRow.location);if(loc&&targetLoc&&(loc.includes(targetLoc)||targetLoc.includes(loc)))reasons.push(`Location aligns with ${requestRow.location}`);else gaps.push(`Location match to ${requestRow.location} needs review`);
-  const skillSet=candidate.skills.map(norm),licSet=candidate.licences.map(norm);
-  const missingSkills=requiredSkills.filter((need)=>!skillSet.some((have)=>have.includes(norm(need))||norm(need).includes(have)));if(missingSkills.length)gaps.push(`Missing/unconfirmed skills: ${missingSkills.join(", ")}`);else if(requiredSkills.length)reasons.push("Required skills are recorded");
-  const missingLicences=requiredLicences.filter((need)=>!licSet.some((have)=>have.includes(norm(need))||norm(need).includes(have)));if(missingLicences.length){gaps.push(`Missing/unconfirmed licences: ${missingLicences.join(", ")}`);blocked=true}else if(requiredLicences.length)reasons.push("Required licences are recorded");
-  const availability=norm(candidate.availability),start=clean(details.startDate,32);if(availability.includes("available")){reasons.push("Marked available")}else if(availability.includes("ready")){if(!start||!candidate.availableFrom||candidate.availableFrom<=start)reasons.push(`Ready from ${candidate.availableFrom||"recorded date"}`);else{gaps.push(`Ready from ${candidate.availableFrom}, after requested start ${start}`);blocked=true}}else if(availability.includes("busy")||availability.includes("unavailable")){gaps.push(`Availability is ${candidate.availability}`);blocked=true}else gaps.push("Availability needs confirmation");
-  const readiness=blocked?"BLOCKED":roleMatch&&!missingSkills.length&&!missingLicences.length?"READY":"CHECK";const strength=readiness==="READY"?"STRONG":readiness==="CHECK"?"REVIEW":"WEAK";return {readiness,strength,reasons:reasons.slice(0,8),gaps:gaps.slice(0,8)};
+function candidateFactsFromConnected(row){const p=record(row.personRecord),w=record(row.workRecord),a=record(w.availability),pref=record(w.preferences);return {kind:"person",id:row.personId,name:row.displayName,trade:clean(pref.primaryTrade,160)||clean(p.primaryRole,160)||"",location:array(pref.locations,8).join(" · ")||clean(p.location,180)||"",availability:clean(a.status,60)||clean(a.label,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(w.skills||pref.skills||p.skills),licences:array(w.licences||w.licenses||pref.licences||p.licences),targetRoles:array(pref.targetRoles),experienceYears:Number.isFinite(Number(p.experienceYears))?Number(p.experienceYears):null}}
+function matchFacts(candidate, requestRow) {
+  const details = record(requestRow.details);
+  const requiredSkills = array(details.requiredSkills);
+  const requiredLicences = array(details.requiredLicences);
+  const reasons = [];
+  const gaps = [];
+  let blocked = false;
+
+  const roleTerms = [candidate.trade, ...candidate.targetRoles].map(norm);
+  const role = norm(requestRow.role);
+  if (roleTerms.some((term) => term && (term.includes(role) || role.includes(term)))) {
+    reasons.push(`Trade/role aligns with ${requestRow.role}`);
+  } else {
+    gaps.push(`Role match to ${requestRow.role} is not explicit`);
+  }
+
+  const location = norm(candidate.location);
+  const targetLocation = norm(requestRow.location);
+  if (location && targetLocation && (location.includes(targetLocation) || targetLocation.includes(location))) {
+    reasons.push(`Location aligns with ${requestRow.location}`);
+  } else {
+    gaps.push(`Location match to ${requestRow.location} needs review`);
+  }
+
+  const skills = candidate.skills.map(norm);
+  const licences = candidate.licences.map(norm);
+  const missingSkills = requiredSkills.filter((need) => !skills.some((have) => have.includes(norm(need)) || norm(need).includes(have)));
+  if (missingSkills.length) {
+    gaps.push(`Missing/unconfirmed skills: ${missingSkills.join(", ")}`);
+  } else if (requiredSkills.length) {
+    reasons.push("Required skills are recorded");
+  }
+  const missingLicences = requiredLicences.filter((need) => !licences.some((have) => have.includes(norm(need)) || norm(need).includes(have)));
+  if (missingLicences.length) {
+    gaps.push(`Missing/unconfirmed licences: ${missingLicences.join(", ")}`);
+    blocked = true;
+  } else if (requiredLicences.length) {
+    reasons.push("Required licences are recorded");
+  }
+
+  const availability = norm(candidate.availability);
+  if (availability === "available" || availability === "available now") {
+    reasons.push("Marked available");
+  } else if (["busy", "unavailable", "not available"].includes(availability)) {
+    gaps.push(`Availability is ${candidate.availability}`);
+    blocked = true;
+  } else if (["ready on date", "ready from date", "from date"].includes(availability) ||
+             /^ready (?:from|on) \d{4} \d{2} \d{2}$/.test(availability)) {
+    if (!isCalendarDate(candidate.availableFrom)) {
+      gaps.push("Availability date needs confirmation");
+    } else if (!isCalendarDate(details.startDate)) {
+      gaps.push("Requested start date needs confirmation");
+    } else if (candidate.availableFrom > details.startDate) {
+      gaps.push(`Ready from ${candidate.availableFrom}, after requested start ${details.startDate}`);
+      blocked = true;
+    } else {
+      reasons.push(`Ready from ${candidate.availableFrom}`);
+    }
+  } else {
+    gaps.push("Availability needs confirmation");
+  }
+
+  const readiness = blocked ? "BLOCKED" : gaps.length ? "CHECK" : "READY";
+  const strength = readiness === "READY" ? "STRONG" : readiness === "CHECK" ? "REVIEW" : "WEAK";
+  return { readiness, strength, reasons: reasons.slice(0, 8), gaps: gaps.slice(0, 8) };
 }
 app.post("/api/person-card/agency/v1/requests/:requestId/match",async(req,res)=>{
   const agency=await requireAgency(req,res);if(!agency)return;const requestId=clean(req.params.requestId,180);const requestResult=await query(`select request_id as "requestId",role,client_name as "clientName",location,status,headcount,record_json as details from nexus_person_agency_requests where agency_id=$1 and request_id=$2 limit 1`,[agency.agencyId,requestId]);const requestRow=requestResult.rows[0];if(!requestRow){res.status(404).json({error:"NEXUS_AGENCY_REQUEST_NOT_FOUND"});return}

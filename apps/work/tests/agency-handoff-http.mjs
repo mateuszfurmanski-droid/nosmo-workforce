@@ -148,6 +148,17 @@ try {
   const accept = (worker, token, profile, expected = 200) => worker("POST", "/api/worker/connection",
     { token, approveRecruiterSafeAccess: true, ...profile }, expected);
 
+  const matchJoiners = async (recruiter, startDate) => {
+    const { request } = await recruiter.call("POST", "/api/agency/requests", {
+      request: { role: "Joiner", client: "QA Fitout Project", location: "Leeds", status: "OPEN", startDate },
+    }, 201);
+    const path = `/api/person-card/agency/v1/requests/${request.requestId}`;
+    const matches = await recruiter.call("POST", `${path}/match`);
+    assert.ok(matches.explainable);
+    const { applications } = await recruiter.call("GET", `${path}/applications`);
+    return applications;
+  };
+
   const originalInvite = await invite(leeds);
   const preview = await firstWorker("POST", "/api/worker/connection/preview", { token: originalInvite });
   assert.equal(preview.agency.agencyId, leeds.agencyId);
@@ -178,6 +189,10 @@ try {
   assert.deepEqual(await candidateNames(bradford), ["QA Worker A"]);
   const remaining = await workerFor("qa-worker-a")("GET", "/api/worker/status");
   assert.deepEqual(remaining.connectedAgencies.map(({ agencyId }) => agencyId), [bradford.agencyId]);
+  assert.deepEqual((await matchJoiners(leeds, "2030-06-03")).map(({ displayName }) => displayName), ["QA Worker B"]);
+  const [bradfordMatch] = await matchJoiners(bradford, "2030-06-03");
+  assert.equal(bradfordMatch.displayName, "QA Worker A");
+  assert.equal(bradfordMatch.readinessStatus, "READY");
   await accept(firstWorker, await invite(leeds), firstProfile);
   assert.deepEqual(await candidateNames(leeds), ["QA Worker A", "QA Worker B"]);
 
@@ -190,7 +205,37 @@ try {
   assert.equal((await leeds.call("GET", "/api/agency/roster")).count, 1);
   assert.equal((await bradford.call("GET", "/api/agency/roster")).count, 0);
   assert.deepEqual(await candidateNames(leeds), ["QA Worker A", "QA Worker B"]);
-  console.log("Worker/Agency HTTP passed: two tenants, consent, availability, revocation, fresh invite and private roster import.");
+
+  const roster = [
+    { name: "QA Unavailable", availability: "Unavailable" },
+    { name: "QA Missing Date", availability: "Ready on date" },
+    { name: "QA Invalid Date", availability: "Ready on date", availableFrom: "2030-02-30" },
+    { name: "QA Other Location", availability: "Available now", location: "Bradford" },
+  ];
+  await leeds.call("POST", "/api/agency/roster/import", {
+    confirmed: true, workers: roster.map((worker) => ({ trade: "Joiner", location: "Leeds", ...worker })),
+  }, 201);
+  const applications = await matchJoiners(leeds, "2030-06-01");
+  const byName = new Map(applications.map((application) => [application.displayName, application]));
+  assert.deepEqual(Object.fromEntries(applications.map(({ displayName, readinessStatus }) => [displayName, readinessStatus])), {
+    "QA Worker A": "BLOCKED", "QA Worker B": "READY", "QA Imported Worker": "CHECK",
+    "QA Unavailable": "BLOCKED", "QA Missing Date": "CHECK", "QA Invalid Date": "CHECK", "QA Other Location": "CHECK",
+  });
+  assert.match(byName.get("QA Worker A").matchGaps.join(" "), /after requested start/);
+  assert.match(byName.get("QA Invalid Date").matchGaps.join(" "), /Availability date needs confirmation/);
+
+  const placementPath = (name) => `/api/agency/applications/${byName.get(name).applicationId}/placement`;
+  const blocked = await leeds.call("POST", placementPath("QA Unavailable"), { readinessConfirmed: true }, 409);
+  assert.equal(blocked.error, "NEXUS_PLACEMENT_READINESS_BLOCKED");
+  assert.ok(blocked.readiness.reasons.includes("Availability is Unavailable"));
+  const review = await leeds.call("POST", placementPath("QA Invalid Date"), {}, 409);
+  assert.equal(review.error, "NEXUS_PLACEMENT_READINESS_REVIEW_REQUIRED");
+  assert.ok(review.readiness.reasons.includes("Availability date needs confirmation"));
+  const placed = await leeds.call("POST", placementPath("QA Worker B"), { startDate: "2030-06-01" }, 201);
+  assert.equal(placed.placement.status, "PLACED");
+  assert.equal((await leeds.call("GET", "/api/agency/pipeline")).placements.length, 1);
+  assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements, []);
+  console.log("Worker/Agency HTTP passed: consent, private roster import, explainable matching, and placement readiness across two tenants.");
 } finally {
   if (workerServer?.listening) await new Promise((resolve) => workerServer.close(resolve));
   if (agencyServer?.listening) await new Promise((resolve) => agencyServer.close(resolve));
