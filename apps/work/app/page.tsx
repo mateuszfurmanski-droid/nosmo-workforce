@@ -1391,6 +1391,7 @@ export default function Home() {
     [pendingConnectionToken, setPendingConnectionToken] = useState(""),
     [connectionNotice, setConnectionNotice] = useState(""),
     [connectingAgency, setConnectingAgency] = useState(false),
+    [revokingAgency, setRevokingAgency] = useState<string | null>(null),
     [availabilityMenu, setAvailabilityMenu] = useState<"card" | null>(null),
     [agencyPackOpen, setAgencyPackOpen] = useState(false),
     [agencyReplyState, setAgencyReplyState] = useState<AgencyReplyState>("idle"),
@@ -2470,6 +2471,25 @@ export default function Home() {
       setConnectingAgency(false);
     }
   }
+  async function revokeAgencyConnection(agency: ConnectedAgency) {
+    if (revokingAgency || connectingAgency || availabilitySyncState !== "synced") return;
+    if (!window.confirm(`Disconnect ${agency.name}? This stops future recruiter-safe profile access. It does not erase copies already held by the agency.`)) return;
+    setRevokingAgency(agency.agencyId);
+    setConnectionNotice("Removing agency access...");
+    try {
+      await workerApi("/connection/revoke", {
+        method: "POST",
+        body: JSON.stringify({ agencyId: agency.agencyId }),
+      });
+      setConnectedAgencies((current) => current.filter((item) => item.agencyId !== agency.agencyId));
+      setConnectionNotice("Access removal requested successfully. Refreshing connected agencies...");
+      await loadWorkerStatus();
+    } catch {
+      setConnectionNotice("Could not confirm removal. Refresh your connections and try again.");
+    } finally {
+      setRevokingAgency(null);
+    }
+  }
   function openAgencyPackManual() {
     const clearedDetails = { ...agencyPackDetails, address: "", shareCode: "", shareCodeExpiry: "" };
     setAgencyReplyState("review");
@@ -3419,7 +3439,21 @@ export default function Home() {
                         ? <button type="button" onClick={() => void syncAvailability(availability, profile.availableFrom)}>Retry</button>
                         : null}
                   </div>
-                  {connectionNotice && <small className="worker-connection-notice"><Check />{connectionNotice}</small>}
+                  {availabilitySyncState === "synced" && connectedAgencies.length > 0 && (
+                    <details className="worker-card-details">
+                      <summary><span><b>Connected agencies</b><small>Manage recruiter-safe access</small></span><ChevronDown /></summary>
+                      {connectedAgencies.map((agency) => (
+                        <div className="availability-sync-row" key={agency.agencyId}>
+                          <span><b>{agency.name}</b><small>Recruiter-safe profile access</small></span>
+                          <button type="button" disabled={Boolean(revokingAgency) || connectingAgency}
+                            onClick={() => void revokeAgencyConnection(agency)}>
+                            {revokingAgency === agency.agencyId ? "Disconnecting..." : "Disconnect"}
+                          </button>
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                  {connectionNotice && <small className="worker-connection-notice" role="status">{connectionNotice}</small>}
                 </section>
                 <details className="worker-card-details">
                   <summary><span><b>Work profile</b><small>Preferences, skills, projects and references</small></span><ChevronDown /></summary>

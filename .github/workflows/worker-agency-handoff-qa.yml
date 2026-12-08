@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - pilot/worker-consent-revoke
     paths:
       - apps/work/**
       - apps/agency/runtime/**
