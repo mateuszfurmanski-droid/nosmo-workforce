@@ -1,6 +1,7 @@
 package tech.nosmo.agency
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -11,7 +12,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +25,7 @@ import tech.nosmo.android.BundledWebApp
 
 class AgencyActivity : ComponentActivity() {
     private lateinit var webView: WebView
+    private val offlineHost = "agency.android.nosmo.invalid"
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
     private val files = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val selected = result.data?.let { data ->
@@ -38,7 +42,7 @@ class AgencyActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = BundledWebApp(this, BuildConfig.AGENCY_WEB_HOST)
+        val app = BundledWebApp(this, offlineHost)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         webView = WebView(this).apply {
             setBackgroundColor(Color.rgb(15, 30, 25))
@@ -79,7 +83,25 @@ class AgencyActivity : ComponentActivity() {
                 }
             }
         }
-        val container = FrameLayout(this).apply { addView(webView) }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (!BuildConfig.AGENCY_WEB_HOST.endsWith(".invalid")) {
+                addView(Button(this@AgencyActivity).apply {
+                    setText(R.string.open_agency_pilot)
+                    setOnClickListener {
+                        val portal = Uri.parse("https://${BuildConfig.AGENCY_WEB_HOST}/api/pilot")
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, portal))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(this@AgencyActivity, R.string.browser_unavailable, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                })
+            }
+            addView(webView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
+            ))
+        }
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)

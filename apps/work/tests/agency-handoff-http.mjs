@@ -202,6 +202,21 @@ async function runHandoff() {
   const agencyHttp = (path, headers = {}, method = "GET") => fetch(`${agencyBase}${path}`, {
     headers, method, redirect: "manual", signal: AbortSignal.timeout(8000),
   });
+  const portal = await agencyHttp("/api/pilot");
+  assert.equal(portal.status, 200);
+  assert.equal(portal.headers.get("cache-control"), "no-store");
+  assert.equal(portal.headers.get("clear-site-data"), null);
+  const signInPage = await portal.text();
+  assert.ok(signInPage.includes('href="/api/login?returnTo=%2Fapi%2Fpilot"'));
+  assert.ok(!signInPage.includes("Open Agency workspace"));
+
+  const signedInPortal = await agencyHttp("/api/pilot", { cookie: `sid=${leeds.sid}` });
+  assert.equal(signedInPortal.status, 200);
+  assert.equal(signedInPortal.headers.get("clear-site-data"), null);
+  const workspacePage = await signedInPortal.text();
+  assert.ok(workspacePage.includes('href="/">Open Agency workspace'));
+  assert.ok(workspacePage.includes('action="/api/pilot/sign-out" method="post"'));
+
   const failedCallback = await agencyHttp("/api/callback", {
     cookie: "agency_state=qa; agency_code_verifier=qa; agency_return_to=/",
   });
@@ -212,6 +227,11 @@ async function runHandoff() {
   for (const name of ["agency_code_verifier", "agency_nonce", "agency_state", "agency_return_to"]) {
     assert.ok(failedCallback.headers.getSetCookie().some((cookie) => cookie.startsWith(`${name}=;`)), name);
   }
+  const failedPortalCallback = await agencyHttp("/api/callback", {
+    cookie: "agency_return_to=/api/pilot",
+  });
+  assert.equal(failedPortalCallback.status, 401);
+  assert.ok((await failedPortalCallback.text()).includes('href="/api/login?returnTo=%2Fapi%2Fpilot"'));
   const activeSession = await agencyHttp("/api/auth/user", { cookie: `sid=${leeds.sid}` });
   assert.equal(activeSession.status, 200);
   assert.equal(activeSession.headers.get("cache-control"), "no-store");
@@ -336,6 +356,23 @@ async function runHandoff() {
   await leeds.call("GET", "/api/agency/pipeline", undefined, 401);
   assert.equal((await bradford.call("GET", "/api/auth/user")).user.id, "qa-b");
   assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements.map(({ placementId }) => placementId), [otherPlacement.placement.placementId]);
+
+  const pilotSid = randomUUID();
+  await pool.query("INSERT INTO sessions VALUES ($1, $2, now() + interval '1 hour')", [pilotSid, { user: { id: "qa-a" } }]);
+  const pilotCookie = { cookie: `sid=${pilotSid}` };
+  const rejectedPilotLogout = await agencyHttp("/api/pilot/sign-out", pilotCookie, "POST");
+  assert.equal(rejectedPilotLogout.status, 403);
+  await rejectedPilotLogout.body.cancel();
+  assert.equal((await requestFor(agencyBase, pilotCookie)("GET", "/api/auth/user")).user.id, "qa-a");
+
+  const pilotLogout = await agencyHttp("/api/pilot/sign-out", { ...pilotCookie, origin: agencyBase }, "POST");
+  assert.equal(pilotLogout.status, 303);
+  assert.equal(pilotLogout.headers.get("location"), "/api/pilot");
+  assert.equal(pilotLogout.headers.get("clear-site-data"), '"storage"');
+  assert.ok(pilotLogout.headers.getSetCookie().some((cookie) => cookie.startsWith("sid=;")));
+  await pilotLogout.body.cancel();
+  await requestFor(agencyBase, pilotCookie)("GET", "/api/agency/pipeline", undefined, 401);
+  assert.equal((await bradford.call("GET", "/api/auth/user")).user.id, "qa-b");
 
   console.log("Worker/Agency HTTP passed: sign-in recovery, session logout, consent, matching and tenant-scoped placements.");
   if (fixturePath) {

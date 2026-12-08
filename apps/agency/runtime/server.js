@@ -30,7 +30,7 @@ app.set("trust proxy",1);
 app.use(cookieParser());
 app.use(express.json({limit:"1mb"}));
 app.use(express.urlencoded({extended:false,limit:"256kb"}));
-app.use(["/api/agency", "/api/person-card/agency", "/api/auth/user", "/api/login", "/api/callback", "/api/logout"], (_req, res, next) => {
+app.use(["/api/agency", "/api/person-card/agency", "/api/auth/user", "/api/login", "/api/callback", "/api/logout", "/api/pilot"], (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
@@ -133,8 +133,8 @@ app.get("/api/login",async(req,res)=>{
     res.redirect(redirectTo.href);
   }catch(error){console.error("Agency login init failed",error);res.status(503).send("NOSMO Agency sign-in is not configured.")}
 });
-function signInFailed(res) {
-  res.status(401).type("html").send(`<!doctype html>
+function authPage(res, status, content) {
+  res.status(status).type("html").send(`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -142,20 +142,41 @@ function signInFailed(res) {
   <title>NOSMO Agency sign-in</title>
 </head>
 <body>
-  <main>
-    <h1>We couldn't complete sign-in</h1>
-    <p>Your sign-in attempt may have expired. Start again in this browser or app.</p>
-    <p><a href="/api/login">Try signing in again</a></p>
-  </main>
+  <main>${content}</main>
 </body>
 </html>`);
 }
+app.get("/api/pilot", (req, res) => {
+  if (req.isAuthenticated()) {
+    authPage(res, 200, `
+      <h1>NOSMO Agency pilot</h1>
+      <p><a href="/">Open Agency workspace</a></p>
+      <form action="/api/pilot/sign-out" method="post"><button>Sign out</button></form>
+    `);
+    return;
+  }
+  authPage(res, 200, `
+    <h1>NOSMO Agency pilot</h1>
+    <p><a href="/api/login?returnTo=%2Fapi%2Fpilot">Sign in to Agency</a></p>
+  `);
+});
+
+function signInFailed(res, returnTo) {
+  const retry = returnTo === "/api/pilot" ? "/api/login?returnTo=%2Fapi%2Fpilot" : "/api/login";
+  authPage(res, 401, `
+    <h1>We couldn't complete sign-in</h1>
+    <p>Your sign-in attempt may have expired. Start again in this browser.</p>
+    <p><a href="${retry}">Try signing in again</a></p>
+  `);
+}
+
 app.get("/api/callback",async(req,res)=>{
   for (const name of ["agency_code_verifier", "agency_nonce", "agency_state", "agency_return_to"]) {
     res.clearCookie(name, AUTH_COOKIE_OPTIONS);
   }
   const verifier=req.cookies?.agency_code_verifier,nonce=req.cookies?.agency_nonce,expectedState=req.cookies?.agency_state;
-  if(!verifier||!nonce||!expectedState){signInFailed(res);return}
+  const returnTo=safeReturnTo(req.cookies?.agency_return_to);
+  if(!verifier||!nonce||!expectedState){signInFailed(res,returnTo);return}
   try{
     const config=await getOidc();
     const callbackUrl=`${getOrigin(req)}/api/callback`;
@@ -166,16 +187,38 @@ app.get("/api/callback",async(req,res)=>{
     const now=Math.floor(Date.now()/1000);
     const sid=await createSession({user,access_token:tokens.access_token,refresh_token:tokens.refresh_token,expires_at:tokens.expiresIn()?now+tokens.expiresIn():claims.exp});
     setCookie(res,SESSION_COOKIE,sid,SESSION_TTL_MS);
-    const returnTo=safeReturnTo(req.cookies?.agency_return_to);
+    if(returnTo==="/api/pilot"){res.set("Clear-Site-Data", '"storage"')}
     res.redirect(returnTo);
-  }catch(error){console.error("Agency callback failed",error);signInFailed(res)}
+  }catch(error){console.error("Agency callback failed",error);signInFailed(res,returnTo)}
 });
-app.post("/api/logout",async(req,res)=>{
-  if(!sameOrigin(req)){res.status(403).json({error:"FORBIDDEN"});return}
-  const sid=sessionId(req);await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);
-  try{const config=await getOidc();const redirect=oidc.buildEndSessionUrl(config,{client_id:OIDC_CLIENT_ID,post_logout_redirect_uri:getOrigin(req)});res.json({redirectUrl:redirect.href})}
-  catch{res.json({redirectUrl:"/"})}
-});
+function signOut(returnTo, browser) {
+  return async (req, res) => {
+    if (!sameOrigin(req)) {
+      res.status(403).json({ error: "FORBIDDEN" });
+      return;
+    }
+    await deleteSession(sessionId(req));
+    res.clearCookie(SESSION_COOKIE, AUTH_COOKIE_OPTIONS);
+    let redirectUrl = returnTo;
+    try {
+      const config = await getOidc();
+      redirectUrl = oidc.buildEndSessionUrl(config, {
+        client_id: OIDC_CLIENT_ID,
+        post_logout_redirect_uri: browser ? new URL(returnTo, getOrigin(req)).href : getOrigin(req),
+      }).href;
+    } catch {
+      // The local session has ended even if the provider has no logout endpoint.
+    }
+    if (browser) {
+      res.set("Clear-Site-Data", '"storage"');
+      res.redirect(303, redirectUrl);
+    } else {
+      res.json({ redirectUrl });
+    }
+  };
+}
+app.post("/api/logout", signOut("/", false));
+app.post("/api/pilot/sign-out", signOut("/api/pilot", true));
 
 async function agencyContext(userId){
   const result=await query(`select a.agency_id as "agencyId",a.name,a.website,a.registration_number as "registrationNumber",a.location,a.description,a.verification_status as "verificationStatus",m.role

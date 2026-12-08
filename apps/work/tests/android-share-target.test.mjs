@@ -120,3 +120,15 @@ test("location permission is requested for the current Worker page and is never 
   assert.match(activity, /requestLocation.launch\(locationPermissions\)/);
   assert.match(activity, /callback.invoke\(origin, true, false\)/);
 });
+
+test("Agency keeps its bundled workspace offline and opens the configured pilot only on tap", async () => {
+  const source = await readFile(new URL(
+    "../../agency/android-app/src/main/java/tech/nosmo/agency/AgencyActivity.kt", import.meta.url,
+  ), "utf8");
+  assert.ok(source.includes('offlineHost = "agency.android.nosmo.invalid"'));
+  assert.ok(source.includes("BundledWebApp(this, offlineHost)"));
+  assert.match(source, /if \(!BuildConfig\.AGENCY_WEB_HOST\.endsWith\("\.invalid"\)\)/);
+  assert.match(source, /setOnClickListener \{\s*val portal = Uri\.parse\("https:\/\/\$\{BuildConfig\.AGENCY_WEB_HOST\}\/api\/pilot"\)/);
+  assert.ok(source.includes("startActivity(Intent(Intent.ACTION_VIEW, portal))"));
+  assert.ok(source.includes("webView.loadUrl(app.startUrl)"));
+});

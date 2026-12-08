@@ -24,6 +24,12 @@ Krok **Install and open both APKs offline on Android API 36** weryfikuje instala
 3. Na Foldzie sprawdź aparat, anulowanie aparatu, wybór obrazu z galerii, powrót do aplikacji i zmianę rozłożenia telefonu z otwartym wyborem pliku. Użyj fikcyjnego obiektu, zapisz zdjęcie lokalnie i sprawdź, czy wraca po wymuszonym zamknięciu.
 4. Osobno przetestuj odmowę GPS i przyznanie przybliżonej lokalizacji na ekranie zdjęcia. Sprawdź zoom dwoma palcami, przewijanie, Before/After, adnotację i eksport. W Agency sprawdź ekran startowy, nawigację i wybór pliku na obu ekranach Folda.
 
+### Logowanie Agency na stagingu
+
+Kompilacja Agency z `-PnosmoAgencyWebHost=<host-staging>` pokazuje przycisk **Open Agency pilot in browser**. Otwiera HTTPS `/api/pilot` w przeglądarce systemowej. Po zalogowaniu wybierz **Open Agency workspace** w tej samej przeglądarce. Wróć na `/api/pilot` i wybierz **Sign out** przed zmianą konta. Wylogowanie zamyka sesję serwera i prosi przeglądarkę o usunięcie danych zapisanych lokalnie dla tego hosta. Użyj osobnego hosta staging z wdrożeniem z tego samego SHA, zarejestruj `/api/callback` i adres `/api/pilot` jako powrót po wylogowaniu u dostawcy OIDC.
+
+Obszar roboczy w WebView Agency pozostaje lokalny. Pakiet debug budowany w CI bez hosta sprawdza start offline. Przepływ w przeglądarce, wylogowanie i zmiana konta wymagają próby na stagingu z fikcyjnymi danymi przed przekazaniem instalatora testującym.
+
 ### Przygotowanie ścieżki zamkniętej Google Play
 
 - Worker wymaga uzupełnienia Privacy policy, Sign-in details, Content ratings, Target audience and content, Data safety i Health apps. Agency wymaga Data safety, Sign-in details oraz Target audience and content. Odpowiedzi muszą odpowiadać rzeczywistemu zakresowi danych i dostępowi w podpisanym wydaniu.

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="open_agency_pilot">Open Agency pilot in browser</string>
+    <string name="browser_unavailable">No browser is available to open the Agency pilot.</string>
     <color name="agency_launcher_background">#0F1E19</color>
     <style name="Theme.NOSMOAgency" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:navigationBarColor">#0F1E19</item>
