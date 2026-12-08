@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import jobSeed from "./job-seed.json";
 import { isDirectVacancyUrl } from "./job-link";
-import { workerInviteFromSearch } from "./worker-invite";
+import { parseWorkerInviteToken, readWorkerInvite } from "./worker-invite";
 import {
   LIVE_SEARCH_MAX_POLLS,
   LIVE_SEARCH_POLL_INTERVAL_MS,
@@ -50,6 +50,15 @@ import {
   Upload,
   X,
 } from "lucide-react";
+const INVITE_SIGN_IN_STORAGE = "nosmo-work-agency-invite-sign-in";
+
+async function responseRecord(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await response.json().catch(() => null);
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
 function acknowledgeNativeShare(id: string) {
   const bridge = window.NosmoAndroid;
   if (bridge?.postMessage) bridge.postMessage(id);
@@ -1646,7 +1655,16 @@ export default function Home() {
     setContactEditor(null);
     setImportNotice(`${contactEditor.name} tags updated. The contact workbook is refreshing in the background.`);
   }
-  function acknowledgeNativeShare(id: string) {
+  const INVITE_SIGN_IN_STORAGE = "nosmo-work-agency-invite-sign-in";
+
+async function responseRecord(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await response.json().catch(() => null);
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function acknowledgeNativeShare(id: string) {
     rememberNativeShareId(id);
     acknowledgeNativeShare(id);
   }
@@ -2153,13 +2171,28 @@ export default function Home() {
     });
   }, []);
   useEffect(() => {
+    const invite = readWorkerInvite(new URL(window.location.href));
+    let token = invite.token;
+    if (invite.cleanUrl !== null) window.history.replaceState(window.history.state, "", invite.cleanUrl);
+    try {
+      const stored = window.sessionStorage.getItem(INVITE_SIGN_IN_STORAGE);
+      window.sessionStorage.removeItem(INVITE_SIGN_IN_STORAGE);
+      if (invite.cleanUrl === null && stored) {
+        const pending = JSON.parse(stored) as { token?: unknown; expiresAt?: number };
+        if (typeof pending.expiresAt === "number" && pending.expiresAt > Date.now()) {
+          token = parseWorkerInviteToken(pending.token);
+        }
+      }
+    } catch {
+      // A restricted browser may disable session storage.
+    }
     void loadWorkerStatus();
-    const token = workerInviteFromSearch(window.location.search);
     if (token) {
+      const inviteToken = token;
       queueMicrotask(() => {
-        setPendingConnectionToken(token);
+        setPendingConnectionToken(inviteToken);
         setActive("Worker Card");
-        void loadConnectionInvite(token);
+        void loadConnectionInvite(inviteToken);
       });
     }
     // Initial identity and invite resolution only.
@@ -2244,11 +2277,11 @@ export default function Home() {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ query: value, batch: nextBatch, profile, jobTypes: selectedJobTypes, criteria: jobSearchCriteria, existing }),
           });
-          const started = await response.json().catch(() => ({}));
+          const started = await responseRecord(response);
           const startedTasks = normalizeBackgroundTasks(started.tasks);
           if (!response.ok || response.status !== 202 || !startedTasks.length) {
-            const failure = new Error(started.error || "Live AI search could not start.") as Error & { code?: string };
-            failure.code = started.code;
+            const failure = new Error(typeof started.error === "string" ? started.error : "Live AI search could not start.") as Error & { code?: string };
+            if (typeof started.code === "string") failure.code = started.code;
             throw failure;
           }
           tasks = startedTasks;
@@ -2272,7 +2305,7 @@ export default function Home() {
             if (consecutiveConnectionFailures <= 4) continue;
             throw new Error("Connection was interrupted. Tap Search again to resume the same live search.");
           }
-          const progress = await response.json().catch(() => ({}));
+          const progress = await responseRecord(response);
           if (response.status === 202) {
             consecutiveConnectionFailures = 0;
             pollAfterMs = Number(progress.pollAfterMs) || LIVE_SEARCH_POLL_INTERVAL_MS;
@@ -2284,8 +2317,8 @@ export default function Home() {
               consecutiveConnectionFailures += 1;
               continue;
             }
-            const failure = new Error(progress.error || "Live AI search is unavailable.") as Error & { code?: string };
-            failure.code = progress.code;
+            const failure = new Error(typeof progress.error === "string" ? progress.error : "Live AI search is unavailable.") as Error & { code?: string };
+            if (typeof progress.code === "string") failure.code = progress.code;
             throw failure;
           }
           data = progress;
@@ -2355,7 +2388,7 @@ export default function Home() {
         ...init.headers,
       },
     });
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const payload = await responseRecord(response);
     if (!response.ok) {
       const error = new Error(typeof payload.error === "string" ? payload.error : `HTTP_${response.status}`) as Error & { status?: number };
       error.status = response.status;
@@ -2439,7 +2472,10 @@ export default function Home() {
         suggestedTrade: string | null;
         suggestedLocation: string | null;
         expiresAt: string;
-      }>(`/connection?token=${encodeURIComponent(token)}`);
+      }>("/connection/preview", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
       setConnectionInvite({ token, ...result });
       setConnectionNotice("");
     } catch (error) {
@@ -2473,7 +2509,6 @@ export default function Home() {
       setConnectionNotice(`${connectionInvite.agency.name} is connected. Future status changes update automatically.`);
       setConnectionInvite(null);
       setPendingConnectionToken("");
-      window.history.replaceState({}, "", window.location.pathname);
       await loadWorkerStatus();
     } catch {
       setConnectionNotice("The agency could not be connected. Ask them for a new secure link.");
@@ -2705,7 +2740,7 @@ export default function Home() {
         body: JSON.stringify({ profile, jobTypes: selectedJobTypes, existing: jobs.map(({ company, role }) => ({ company, role })) }),
       });
       if (!response.ok) throw new Error("Live search is not connected yet.");
-      const data = await response.json();
+      const data = await responseRecord(response);
       if (!Array.isArray(data.jobs) || !data.jobs.length) throw new Error("No verified live jobs were returned.");
       const found = data.jobs;
     const normalized: Job[] = found.map((job: Partial<Job>, i: number) => ({
@@ -3400,7 +3435,16 @@ export default function Home() {
                   <section className="worker-connection-invite needs-sign-in">
                     <ShieldCheck />
                     <div><small>SECURE AGENCY CONNECTION</small><h3>Sign in to review this link</h3><p>The invitation stays pending until you explicitly approve it.</p></div>
-                    <a href={`/signin-with-chatgpt?return_to=${encodeURIComponent(`/?connect=${pendingConnectionToken}`)}`} target="_top">Sign in</a>
+                    <a href="/signin-with-chatgpt?return_to=%2F" target="_top" onClick={() => {
+                      try {
+                        window.sessionStorage.setItem(INVITE_SIGN_IN_STORAGE, JSON.stringify({
+                          token: pendingConnectionToken,
+                          expiresAt: Date.now() + 15 * 60 * 1000,
+                        }));
+                      } catch {
+                        // The invitation can be opened again after authentication.
+                      }
+                    }}>Sign in</a>
                   </section>
                 )}
                 <section className="availability-command" aria-labelledby="availability-command-title">
@@ -3819,7 +3863,7 @@ export default function Home() {
                   </article>
                 </section>
               </details>
-              <details className="import-inbox integration-inbox-disclosure panel" key={importRecords.length ? "items" : "empty"} defaultOpen={importRecords.length > 0}>
+              <details className="import-inbox integration-inbox-disclosure panel" key={importRecords.length ? "items" : "empty"} open={importRecords.length > 0}>
                 <summary>
                   <div><small>PRIVATE INBOX</small><h2>Imported items</h2><p>{importRecords.length} item{importRecords.length === 1 ? "" : "s"} saved on this device</p></div>
                   <span>{importRecords.length || "Empty"}<ChevronDown/></span>

@@ -52,7 +52,12 @@ assert.ok(workerServer.includes("connectedAgencies"), "Worker status response mu
 
 assert.ok(workerPage.includes('credentials: "same-origin"'), "Worker API requests must remain same-origin");
 assert.ok(workerPage.includes('>("/status")'), "Worker must load the canonical status");
-assert.ok(workerPage.includes('>(`/connection?token='), "Worker must preview an invite before consent");
+assert.ok(workerPage.includes('>("/connection/preview",'), "Worker must preview an invite before consent");
+for (const pathName of ["server.js", "compat.js"]) {
+  const source = fs.readFileSync(path.join(runtime, pathName), "utf8");
+  assert.match(source, /\.hash\s*=\s*new URLSearchParams\(\{connect:\s*token\}\)/);
+  assert.doesNotMatch(source, /searchParams.set\("inviteToken"/);
+}
 assert.ok(workerPage.includes('workerApi("/connection"'), "Worker must accept the reviewed invite");
 assert.ok(workerPage.includes("Approve recruiter-safe Work Profile access"), "Worker consent copy missing");
 assert.ok(workerPage.includes("Future status changes update automatically"), "Post-consent status sync copy missing");

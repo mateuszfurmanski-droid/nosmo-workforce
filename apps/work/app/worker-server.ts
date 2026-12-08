@@ -2,7 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { parseAvailabilityDate } from "./availability-date";
 import { parseWorkerInviteToken } from "./worker-invite";
 
-type Sql = ReturnType<typeof neon>;
+type Sql = ReturnType<typeof neon<false, false>>;
 type JsonRecord = Record<string, unknown>;
 
 type RequestIdentity = {
@@ -404,8 +404,10 @@ async function inviteFromToken(sql: Sql, token: string) {
 
 async function previewConnection(request: Request): Promise<Response> {
   requireIdentity(request);
-  const url = new URL(request.url);
-  const token = parseWorkerInviteToken(url.searchParams.get("token"));
+  const input = request.method === "POST"
+    ? asRecord(await request.json().catch(() => null)).token
+    : new URL(request.url).searchParams.get("token");
+  const token = parseWorkerInviteToken(input);
   if (!token) throw new WorkerHttpError(400, "NEXUS_INVITE_TOKEN_REQUIRED");
   const invite = await inviteFromToken(getSql(), token);
   return json({
@@ -546,7 +548,9 @@ export async function handleWorkerRequest(
     const route = path.join("/");
     if (method === "GET" && route === "status") return await getStatus(request);
     if (method === "PATCH" && route === "status") return await updateStatus(request);
-    if (method === "GET" && route === "connection") {
+    // Cached clients still use GET; current clients pass credentials in the body.
+    if ((method === "GET" && route === "connection") ||
+        (method === "POST" && route === "connection/preview")) {
       return await previewConnection(request);
     }
     if (method === "POST" && route === "connection") {

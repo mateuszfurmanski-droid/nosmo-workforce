@@ -26,7 +26,7 @@ Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiaj
 
 ## 30 dni pilotażu
 
-Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczestnika rezerwowego. Proponowany zakres to 1–2 rekruterów na agencję, 4–6 testerów po stronie Worker i jeden rodzaj zlecenia terminowego. Pierwsze przejście wykorzystuje tylko fikcyjne profile, certyfikaty i CV. Kontakt z firmami nastąpi po akceptacji Mateusza.
+Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczestnika rezerwowego. Proponowany zakres to 1–2 rekruterów na agencję, 4–6 testerów po stronie Worker i jeden rodzaj zlecenia terminowego. Pierwsze przejście wykorzystuje tylko fikcyjne profile, certyfikaty i CV. Nowe zaproszenia przechowują token we fragmencie linku, a Worker usuwa go z paska adresu przed sprawdzeniem zaproszenia. Kontakt z firmami nastąpi po akceptacji Mateusza.
 
 | Dni | Cel | Dowód |
 | --- | --- | --- |

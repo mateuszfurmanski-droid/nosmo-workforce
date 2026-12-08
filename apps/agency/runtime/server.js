@@ -372,8 +372,7 @@ app.post("/api/person-card/agency/v1/invites",async(req,res)=>{
     if(rosterWorkerId){await client.query(`update nexus_person_agency_roster_workers set connection_status='INVITED',invitation_sent_at=now(),invitation_expires_at=$3,updated_by_user_id=$4,updated_at=now() where agency_id=$1 and roster_worker_id=$2`,[agency.agencyId,rosterWorkerId,new Date(expiresAt),req.user.id])}
     await client.query("commit");
   }catch(error){await client.query("rollback");console.error("Agency invite persistence failed",error);res.status(503).json({error:"NEXUS_AGENCY_INVITE_PERSIST_FAILED"});return}finally{client.release()}
-  onboardingUrl.searchParams.set("inviteToken",token);onboardingUrl.searchParams.set("inviteId",inviteId);onboardingUrl.searchParams.set("agency",agency.name);
-  if(trade)onboardingUrl.searchParams.set("trade",trade);if(location)onboardingUrl.searchParams.set("location",location);
+  onboardingUrl.hash = new URLSearchParams({connect: token}).toString();
   res.status(201).json({schema:"nexus-person-onboarding-invite-created/v1",inviteId,expiresAt:new Date(expiresAt).toISOString(),onboardingUrl:onboardingUrl.toString(),invitePersisted:true,tenantScoped:true,consentGranted:false,recruiterSafeAccessGranted:false,privateWorkerFieldsIncluded:false});
 });
 

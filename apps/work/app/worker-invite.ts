@@ -7,9 +7,25 @@ export function parseWorkerInviteToken(value: unknown): string | null {
   return value;
 }
 
-export function workerInviteFromSearch(search: string): string | null {
-  const params = new URLSearchParams(search);
-  const tokens = [...params.getAll("connect"), ...params.getAll("inviteToken")];
-  // Reject ambiguous or duplicate credentials rather than guessing which to use.
-  return tokens.length === 1 ? parseWorkerInviteToken(tokens[0]) : null;
+export function readWorkerInvite(url: URL): { token: string | null; cleanUrl: string | null } {
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const keys = ["connect", "inviteToken"];
+  const queryTokens = keys.flatMap(key => url.searchParams.getAll(key));
+  const fragmentTokens = keys.flatMap(key => fragment.getAll(key));
+  const tokens = [...queryTokens, ...fragmentTokens];
+  if (tokens.length === 0) return { token: null, cleanUrl: null };
+
+  const clean = new URL(url);
+  if (queryTokens.length) {
+    for (const key of keys) clean.searchParams.delete(key);
+    for (const key of ["inviteId", "agency", "trade", "location"]) clean.searchParams.delete(key);
+  }
+  if (fragmentTokens.length) {
+    for (const key of keys) fragment.delete(key);
+    clean.hash = fragment.toString();
+  }
+  return {
+    token: tokens.length === 1 ? parseWorkerInviteToken(tokens[0]) : null,
+    cleanUrl: clean.pathname + clean.search + clean.hash,
+  };
 }
