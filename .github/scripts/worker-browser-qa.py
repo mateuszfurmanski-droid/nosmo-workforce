@@ -95,7 +95,10 @@ try:
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
-    assert len(driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')) == 5
+    modules = driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')
+    assert len(modules) == 6, [module.text for module in modules]
+    module_labels = [module.text.strip() for module in modules]
+    assert module_labels[2:5] == ["Work Camera", "Site Safety", "Site Diary"], module_labels
 
     def open_tool(name, selector):
         driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
