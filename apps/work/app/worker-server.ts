@@ -1,5 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { parseAvailabilityDate } from "./availability-date";
+import { parseWorkerInviteToken } from "./worker-invite";
 
 type Sql = ReturnType<typeof neon>;
 type JsonRecord = Record<string, unknown>;
@@ -404,7 +405,7 @@ async function inviteFromToken(sql: Sql, token: string) {
 async function previewConnection(request: Request): Promise<Response> {
   requireIdentity(request);
   const url = new URL(request.url);
-  const token = clean(url.searchParams.get("token"), 300);
+  const token = parseWorkerInviteToken(url.searchParams.get("token"));
   if (!token) throw new WorkerHttpError(400, "NEXUS_INVITE_TOKEN_REQUIRED");
   const invite = await inviteFromToken(getSql(), token);
   return json({
@@ -418,11 +419,14 @@ async function previewConnection(request: Request): Promise<Response> {
 }
 
 async function acceptConnection(request: Request): Promise<Response> {
-  const sql = getSql();
   const identity = requireIdentity(request);
   const body = asRecord(await request.json().catch(() => null));
-  const token = clean(body.token, 300);
+  const token = parseWorkerInviteToken(body.token);
   if (!token) throw new WorkerHttpError(400, "NEXUS_INVITE_TOKEN_REQUIRED");
+  if (body.approveRecruiterSafeAccess !== true) {
+    throw new WorkerHttpError(400, "NEXUS_INVITE_CONSENT_REQUIRED");
+  }
+  const sql = getSql();
   const invite = await inviteFromToken(sql, token);
   const worker = await ensureWorker(sql, identity, body);
   const grantRecord = JSON.stringify({
@@ -441,7 +445,15 @@ async function acceptConnection(request: Request): Promise<Response> {
         claimed_at = now(),
         claimed_person_id = ${worker.personId}
       WHERE invite_id = ${invite.inviteId}
+        AND agency_id = ${invite.agencyId}
+        AND token_digest = ${invite.tokenDigest}
         AND status = 'ACTIVE'
+        AND claimed_person_id IS NULL
+        AND expires_at > clock_timestamp()
+        AND EXISTS (
+          SELECT 1 FROM nexus_person_agencies AS agency
+          WHERE agency.agency_id = ${invite.agencyId} AND agency.status = 'ACTIVE'
+        )
       RETURNING invite_id
     )
     INSERT INTO nexus_person_agency_access_grants (

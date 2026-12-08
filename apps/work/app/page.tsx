@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import jobSeed from "./job-seed.json";
 import { isDirectVacancyUrl } from "./job-link";
+import { workerInviteFromSearch } from "./worker-invite";
 import {
   LIVE_SEARCH_MAX_POLLS,
   LIVE_SEARCH_POLL_INTERVAL_MS,
@@ -2142,7 +2143,7 @@ export default function Home() {
   }, []);
   useEffect(() => {
     void loadWorkerStatus();
-    const token = new URLSearchParams(window.location.search).get("connect")?.trim() || "";
+    const token = workerInviteFromSearch(window.location.search);
     if (token) {
       queueMicrotask(() => {
         setPendingConnectionToken(token);
@@ -2452,6 +2453,7 @@ export default function Home() {
         method: "POST",
         body: JSON.stringify({
           token: connectionInvite.token,
+          approveRecruiterSafeAccess: true,
           displayName: profile.name,
           primaryTrade: selectedJobTypes[0] || "Joinery",
           location: "Leeds, West Yorkshire",
