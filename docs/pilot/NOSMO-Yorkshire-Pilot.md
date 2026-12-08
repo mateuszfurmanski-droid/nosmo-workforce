@@ -34,6 +34,8 @@ Krok **Install and open both APKs offline on Android API 36** weryfikuje instala
 
 CI sprawdza zaproszenie, zgodę, dostępność, cofnięcie zgody i import rejestru przez lokalne API Worker i Agency na osobnej bazie PostgreSQL. Używa dwóch fikcyjnych agencji, dwóch pracowników i przygotowanych sesji testowych. Logowanie u dostawców tożsamości i na urządzeniu wymaga osobnej próby na stagingu.
 
+Próba odtworzenia w CI używa `pg_dump` i `pg_restore` na osobnej, pustej bazie PostgreSQL. Po odtworzeniu oba serwery startują ponownie, a test przez HTTP sprawdza dostępność Worker, importowany rejestr Agency, przypisania i izolację po cofnięciu zgody. Ponowna zgoda przywraca widok tego samego przypisania. Przygotowane sesje i fikcyjne tożsamości służą do sprawdzenia danych po odtworzeniu. Odtworzenie środowiska staging i logowanie u dostawców mają osobne pozycje na checkliście.
+
 Dopasowanie w Agency wymaga sprawdzenia przy niepotwierdzonych datach lub lokalizacji. Niedostępność i data dostępności późniejsza od rozpoczęcia zlecenia dają status BLOCKED. Scenariusz CI sprawdza powody wyświetlane przy próbie przypisania oraz zapis przypisania kandydata READY w jego agencji.
 
 Cofnięcie zgody ukrywa aplikacje, przypisania i zdarzenia powiązane z profilem Worker w danej agencji. Rekordy zostają w bazie, a nowe zaproszenie i ponowna zgoda przywracają widok tych samych rekordów. Własny rejestr agencji pozostaje dostępny, a dostęp innych agencji nadal wynika z ich osobnych zgód.

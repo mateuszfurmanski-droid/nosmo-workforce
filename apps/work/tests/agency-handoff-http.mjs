@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { neonConfig } from "@neondatabase/serverless";
@@ -11,13 +11,19 @@ const requireAgency = createRequire(new URL("../../agency/runtime/package.json",
 const { Pool } = requireAgency("pg");
 const database = new URL(process.env.DATABASE_URL ?? "postgres://127.0.0.1/invalid");
 assert.equal(database.hostname, "127.0.0.1", "Use the disposable local Postgres service");
-assert.equal(database.pathname, "/nosmo_handoff_ci", "Use the dedicated handoff database");
+const restoring = database.pathname === "/nosmo_handoff_restore_ci";
+assert.ok(restoring || database.pathname === "/nosmo_handoff_ci", "Use a dedicated handoff database");
+const fixturePath = process.env.HANDOFF_RESTORE_FIXTURE;
+if (restoring || fixturePath) {
+  assert.ok(fixturePath, "Provide the temporary restore fixture path");
+  assert.ok(process.env.HANDOFF_IDENTITY_PEPPER, "Use the same synthetic identity pepper across the drill");
+}
 assert.equal(database.search, "", "Use the local database without connection overrides");
 assert.ok(["postgres:", "postgresql:"].includes(database.protocol));
 
 process.env.NODE_ENV = "test";
 process.env.VERCEL = "1";
-process.env.NEXUS_IDENTITY_PEPPER = randomUUID();
+process.env.NEXUS_IDENTITY_PEPPER = process.env.HANDOFF_IDENTITY_PEPPER || randomUUID();
 process.env.NEXUS_ONBOARDING_INVITE_SECRET = randomUUID();
 const pool = new Pool({ connectionString: database.href });
 
@@ -86,8 +92,8 @@ async function seedDatabase() {
 }
 
 let workerServer, agencyServer;
-try {
-  await seedDatabase();
+async function runHandoff() {
+  if (!restoring) await seedDatabase();
   let workerBase;
   workerServer = createServer(async (incoming, outgoing) => {
     const url = new URL(incoming.url, workerBase);
@@ -108,11 +114,13 @@ try {
   const recruiters = [];
   for (const [id, name] of [["qa-a", "QA Leeds Joinery"], ["qa-b", "QA Bradford Fitout"]]) {
     const sid = randomUUID();
-    await pool.query("INSERT INTO users (id) VALUES ($1)", [id]);
+    if (!restoring) await pool.query("INSERT INTO users (id) VALUES ($1)", [id]);
     await pool.query("INSERT INTO sessions VALUES ($1, $2, now() + interval '1 hour')", [sid, { user: { id } }]);
     const call = requestFor(agencyBase, { cookie: `sid=${sid}` });
     assert.equal((await call("GET", "/api/auth/user")).user.id, id);
-    const account = await call("POST", "/api/person-card/agency/account", { agencyName: name }, 201);
+    const account = restoring
+      ? await call("GET", "/api/person-card/agency/account")
+      : await call("POST", "/api/person-card/agency/account", { agencyName: name }, 201);
     recruiters.push({ call, agencyId: account.agency.agencyId });
   }
   const [leeds, bradford] = recruiters;
@@ -158,6 +166,35 @@ try {
     const { applications } = await recruiter.call("GET", `${path}/applications`);
     return applications;
   };
+
+  if (restoring) {
+    const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
+    assert.deepEqual([leeds.agencyId, bradford.agencyId], fixture.agencyIds);
+    const { profile, connectedAgencies } = await firstWorker("GET", "/api/worker/status");
+    assert.equal(profile.availability.availableFrom, "2030-06-03");
+    assert.equal(connectedAgencies.length, 2);
+    const secondStatus = await secondWorker("GET", "/api/worker/status");
+    assert.deepEqual(secondStatus.connectedAgencies.map(({ agencyId }) => agencyId), [bradford.agencyId]);
+    assert.deepEqual(await candidateNames(leeds), ["QA Worker A"]);
+    assert.deepEqual(await candidateNames(bradford), ["QA Worker A", "QA Worker B"]);
+
+    const leedsRoster = await leeds.call("GET", "/api/agency/roster");
+    assert.equal(leedsRoster.count, 5);
+    assert.equal((await bradford.call("GET", "/api/agency/roster")).count, 0);
+    const leedsPipeline = await leeds.call("GET", "/api/agency/pipeline");
+    assert.deepEqual(leedsPipeline.placements.map(({ placementId }) => placementId), [fixture.rosterPlacementId]);
+    assert.ok(!leedsPipeline.applications.some(({ applicationId }) => applicationId === fixture.workerApplicationId));
+    assert.ok(!leedsPipeline.events.some(({ applicationId }) => applicationId === fixture.workerApplicationId));
+    const bradfordPipeline = await bradford.call("GET", "/api/agency/pipeline");
+    assert.deepEqual(bradfordPipeline.placements.map(({ placementId }) => placementId), [fixture.bradfordPlacementId]);
+
+    await accept(secondWorker, await invite(leeds), secondProfile);
+    const reconnected = await leeds.call("GET", "/api/agency/pipeline");
+    assert.ok(reconnected.placements.some(({ placementId }) => placementId === fixture.workerPlacementId));
+    assert.ok(reconnected.applications.some(({ applicationId, stage }) => applicationId === fixture.workerApplicationId && stage === "PLACED"));
+    console.log("Worker/Agency restore passed: profiles, roster, placements and agency-scoped consent survived restoration.");
+    return;
+  }
 
   const originalInvite = await invite(leeds);
   const preview = await firstWorker("POST", "/api/worker/connection/preview", { token: originalInvite });
@@ -264,6 +301,21 @@ try {
   assert.ok(restored.events.some(({ applicationId }) => applicationId === workerApplication.applicationId));
   assert.ok((await leeds.call("GET", "/api/agency/activity")).activity.some(({ personId }) => personId === workerApplication.personId));
   console.log("Worker/Agency HTTP passed: consent, matching, tenant-scoped placements and preserved history after fresh consent.");
+  if (fixturePath) {
+    // Back up while Leeds access is revoked and Bradford access remains active.
+    assert.equal((await secondWorker("POST", "/api/worker/connection/revoke", { agencyId: leeds.agencyId })).revoked, true);
+    await writeFile(fixturePath, JSON.stringify({
+      agencyIds: [leeds.agencyId, bradford.agencyId],
+      rosterPlacementId: rosterPlacement.placement.placementId,
+      bradfordPlacementId: otherPlacement.placement.placementId,
+      workerPlacementId: placed.placement.placementId,
+      workerApplicationId: workerApplication.applicationId,
+    }), { flag: "wx", mode: 0o600 });
+  }
+}
+
+try {
+  await runHandoff();
 } finally {
   if (workerServer?.listening) await new Promise((resolve) => workerServer.close(resolve));
   if (agencyServer?.listening) await new Promise((resolve) => agencyServer.close(resolve));
