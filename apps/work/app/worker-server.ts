@@ -488,6 +488,39 @@ async function acceptConnection(request: Request): Promise<Response> {
   });
 }
 
+async function revokeConnection(request: Request): Promise<Response> {
+  const identity = requireIdentity(request);
+  // Do not permit origin-less credentialed consent mutations.
+  if (!request.headers.get("origin")) throw new WorkerHttpError(403, "NEXUS_ORIGIN_DENIED");
+  const body = asRecord(await request.json().catch(() => null));
+  const agencyId = body.agencyId;
+  if (typeof agencyId !== "string" || !agencyId || agencyId.length > 255 ||
+      agencyId !== agencyId.trim() || /[\x00-\x1f\x7f]/.test(agencyId)) {
+    throw new WorkerHttpError(400, "NEXUS_AGENCY_ID_INVALID");
+  }
+  const sql = getSql();
+  const worker = await findPersonId(sql, identity);
+  if (!worker.personId) throw new WorkerHttpError(404, "NEXUS_WORKER_NOT_FOUND");
+
+  // Derive personId exclusively from the current authenticated identity.
+  // Only this worker's recruiter-safe grant for the selected agency can change.
+  // A retry after successful revocation is safe; no other scope is touched.
+  const revoked = await sql`
+    UPDATE nexus_person_agency_access_grants
+    SET status = 'REVOKED', revoked_at = now(), updated_at = now()
+    WHERE person_id = ${worker.personId}
+      AND agency_id = ${agencyId}
+      AND scope = 'RECRUITER_SAFE'
+      AND status = 'ACTIVE'
+    RETURNING agency_id
+  `;
+  return json({
+    schema: "nosmo-worker-connection-revoked/v1",
+    agencyId,
+    revoked: revoked.length > 0,
+  });
+}
+
 function assertSameOrigin(request: Request) {
   if (request.method === "GET" || request.method === "HEAD") return;
   const origin = request.headers.get("origin");
@@ -518,6 +551,9 @@ export async function handleWorkerRequest(
     }
     if (method === "POST" && route === "connection") {
       return await acceptConnection(request);
+    }
+    if (method === "POST" && route === "connection/revoke") {
+      return await revokeConnection(request);
     }
     return json({ error: "NEXUS_WORKER_ROUTE_NOT_FOUND" }, 404);
   } catch (error) {
