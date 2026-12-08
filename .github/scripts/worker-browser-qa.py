@@ -272,6 +272,39 @@ try:
     driver.save_screenshot(str(ARTIFACTS/"worker-certificate-drafts.png"))
     driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Safety"]').click()
 
+    diary_selector = '[aria-label="Site diary draft register"]'
+    diary = open_tool("Site Diary", diary_selector)
+    fields = diary.find_elements(By.TAG_NAME,"input")
+    fields[0].send_keys("QA Site A")
+    fields[1].send_keys("Door D-017")
+    fields[3].send_keys("25")
+    diary.find_elements(By.TAG_NAME,"textarea")[0].send_keys("QA fitted frame")
+    diary.find_elements(By.TAG_NAME,"textarea")[1].send_keys("QA materials")
+    save_diary = diary.find_element(By.CSS_SELECTOR,".camera-save")
+    driver.execute_script("arguments[0].click()",save_diary)
+    wait.until(lambda browser: "between 0 and 24" in diary.text)
+    fields[3].clear()
+    fields[3].send_keys("7.5")
+    driver.set_network_conditions(offline=True, latency=0, download_throughput=0, upload_throughput=0)
+    driver.execute_script("arguments[0].click()",save_diary)
+    wait.until(lambda browser: "Site diary draft saved locally" in diary.text)
+    assert "QA fitted frame" in diary.text and "DRAFT" in diary.text
+    driver.set_network_conditions(offline=False, latency=0, download_throughput=-1, upload_throughput=-1)
+    driver.refresh()
+    settled()
+    diary = open_tool("Site Diary", diary_selector)
+    wait.until(lambda browser: "QA fitted frame" in diary.text)
+    assert "QA materials" in diary.text and "7.5" in diary.text
+    driver.execute_script("arguments[0].click()",diary.find_element(By.XPATH,".//button[.='Edit diary draft']"))
+    note = diary.find_elements(By.TAG_NAME,"textarea")[0]
+    note.clear()
+    note.send_keys("QA fitted frame and handle")
+    driver.execute_script("arguments[0].click()",diary.find_element(By.CSS_SELECTOR,".camera-save"))
+    wait.until(lambda browser: "QA fitted frame and handle" in diary.find_element(By.TAG_NAME,"article").text)
+    assert len(diary.find_elements(By.TAG_NAME,"article")) == 1
+    driver.save_screenshot(str(ARTIFACTS/"worker-site-diary.png"))
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Diary"]').click()
+
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[4].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".settings-version"))
     theme_summary = driver.find_element(By.CSS_SELECTOR, ".theme-setting summary")
