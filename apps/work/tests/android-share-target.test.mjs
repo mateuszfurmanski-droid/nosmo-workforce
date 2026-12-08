@@ -86,3 +86,26 @@ test("the web layer saves only confirmed shares and resolves duplicates explicit
   assert.match(css, /V1\.0100: confirmed Android Share intake/);
   assert.match(page, /NOSMO WORK · V1\.0105/);
 });
+
+test("Android Work Camera requests a full image only on deliberate image capture", async () => {
+  const paths = await readFile(new URL("../android-app/app/src/main/res/xml/work_camera_paths.xml", import.meta.url), "utf8");
+  assert.match(manifest, /androidx\.core\.content\.FileProvider/);
+  assert.match(manifest, /android:authorities="\$\{applicationId\}\.workcamera"/);
+  assert.match(manifest, /android:exported="false"\s+android:grantUriPermissions="true"/);
+  assert.match(paths, /<cache-path name="work_camera" path="work-camera\/"\s*\/>/);
+  assert.doesNotMatch(paths, /<root-path|<external-path|<files-path/);
+  assert.match(activity, /ActivityResultContracts\.TakePicture\(\)/);
+  assert.match(activity, /isCaptureEnabled && accepted\.isNotEmpty\(\) && accepted\.all/);
+  assert.match(activity, /FileProvider\.getUriForFile/);
+  assert.match(activity, /takePicture\.launch\(uri\)/);
+  assert.match(activity, /file\.length\(\) > 0L/);
+  assert.match(activity, /if \(!valid\) file\?\.delete\(\)/);
+  assert.match(activity, /Camera unavailable\. Choose an image instead\./);
+  assert.match(activity, /pruneCameraCache\(\)/);
+  assert.doesNotMatch(manifest, /android\.permission\.CAMERA|READ_MEDIA_IMAGES/);
+});
+test("native chooser rejects untrusted origins, overlapping requests and file URIs", () => {
+  assert.match(activity, /origin\?\.scheme != "https" \|\| origin\.host != APP_HOST \|\| pendingFiles != null/);
+  assert.match(activity, /filter \{ it\.scheme == "content" \}/);
+  assert.match(activity, /File picker unavailable\./);
+});
