@@ -36,4 +36,5 @@ jobs:
           node --check apps/agency/runtime/api/person-card/onboarding/availability.js
           node apps/agency/runtime/tests/contract.mjs
           node apps/agency/runtime/tests/worker-handoff-contract.mjs
+          node --test apps/agency/runtime/tests/database-options.test.mjs
           node --test apps/work/tests/availability-broadcast.test.mjs apps/work/tests/source-identity.test.mjs
