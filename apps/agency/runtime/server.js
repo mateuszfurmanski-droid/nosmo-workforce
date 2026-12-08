@@ -17,6 +17,7 @@ const pool=new Pool(agencyDatabaseOptions());
 const SESSION_COOKIE="sid";
 const SESSION_TTL_MS=7*24*60*60*1000;
 const OIDC_COOKIE_TTL_MS=10*60*1000;
+const AUTH_COOKIE_OPTIONS={httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/"};
 const ISSUER_URL=process.env.ISSUER_URL||"https://replit.com/oidc";
 const OIDC_CLIENT_ID=process.env.OIDC_CLIENT_ID||process.env.REPL_ID||"";
 const REQUEST_STATUSES=new Set(["DRAFT","OPEN","PAUSED","FILLED","CANCELLED"]);
@@ -29,7 +30,7 @@ app.set("trust proxy",1);
 app.use(cookieParser());
 app.use(express.json({limit:"1mb"}));
 app.use(express.urlencoded({extended:false,limit:"256kb"}));
-app.use(["/api/agency", "/api/person-card/agency"], (_req, res, next) => {
+app.use(["/api/agency", "/api/person-card/agency", "/api/auth/user", "/api/login", "/api/callback", "/api/logout"], (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
@@ -57,7 +58,7 @@ function getOrigin(req){
   return `${proto}://${host}`;
 }
 function safeReturnTo(value){return typeof value==="string"&&value.startsWith("/")&&!value.startsWith("//")?value:"/"}
-function setCookie(res,name,value,maxAge){res.cookie(name,value,{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/",maxAge})}
+function setCookie(res,name,value,maxAge){res.cookie(name,value,{...AUTH_COOKIE_OPTIONS,maxAge})}
 function sameOrigin(req){
   const expected=getOrigin(req);
   const source=req.headers.origin||req.headers.referer;
@@ -92,16 +93,16 @@ async function authMiddleware(req,res,next){
   const sid=sessionId(req);
   if(!sid){next();return}
   let session=await getSession(sid);
-  if(!session?.user?.id){res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+  if(!session?.user?.id){res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
   const now=Math.floor(Date.now()/1000);
   if(session.expires_at&&now>session.expires_at){
-    if(!session.refresh_token){await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+    if(!session.refresh_token){await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
     try{
       const config=await getOidc();
       const tokens=await oidc.refreshTokenGrant(config,session.refresh_token);
       session={...session,access_token:tokens.access_token,refresh_token:tokens.refresh_token||session.refresh_token,expires_at:tokens.expiresIn()?now+tokens.expiresIn():session.expires_at};
       await updateSession(sid,session);
-    }catch{await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+    }catch{await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
   }
   req.user=session.user;
   next();
@@ -132,27 +133,46 @@ app.get("/api/login",async(req,res)=>{
     res.redirect(redirectTo.href);
   }catch(error){console.error("Agency login init failed",error);res.status(503).send("NOSMO Agency sign-in is not configured.")}
 });
+function signInFailed(res) {
+  res.status(401).type("html").send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOSMO Agency sign-in</title>
+</head>
+<body>
+  <main>
+    <h1>We couldn't complete sign-in</h1>
+    <p>Your sign-in attempt may have expired. Start again in this browser or app.</p>
+    <p><a href="/api/login">Try signing in again</a></p>
+  </main>
+</body>
+</html>`);
+}
 app.get("/api/callback",async(req,res)=>{
+  for (const name of ["agency_code_verifier", "agency_nonce", "agency_state", "agency_return_to"]) {
+    res.clearCookie(name, AUTH_COOKIE_OPTIONS);
+  }
   const verifier=req.cookies?.agency_code_verifier,nonce=req.cookies?.agency_nonce,expectedState=req.cookies?.agency_state;
-  if(!verifier||!expectedState){res.redirect("/api/login");return}
+  if(!verifier||!nonce||!expectedState){signInFailed(res);return}
   try{
     const config=await getOidc();
     const callbackUrl=`${getOrigin(req)}/api/callback`;
     const currentUrl=new URL(callbackUrl);Object.entries(req.query).forEach(([k,v])=>{if(typeof v==="string")currentUrl.searchParams.set(k,v)});
-    const tokens=await oidc.authorizationCodeGrant(config,currentUrl,{pkceCodeVerifier:verifier,expectedNonce:nonce||undefined,expectedState,idTokenExpected:true});
+    const tokens=await oidc.authorizationCodeGrant(config,currentUrl,{pkceCodeVerifier:verifier,expectedNonce:nonce,expectedState,idTokenExpected:true});
     const claims=tokens.claims();if(!claims)throw new Error("OIDC_NO_CLAIMS");
     const user=await upsertUser(claims);
     const now=Math.floor(Date.now()/1000);
     const sid=await createSession({user,access_token:tokens.access_token,refresh_token:tokens.refresh_token,expires_at:tokens.expiresIn()?now+tokens.expiresIn():claims.exp});
     setCookie(res,SESSION_COOKIE,sid,SESSION_TTL_MS);
     const returnTo=safeReturnTo(req.cookies?.agency_return_to);
-    for(const name of ["agency_code_verifier","agency_nonce","agency_state","agency_return_to"])res.clearCookie(name,{path:"/"});
     res.redirect(returnTo);
-  }catch(error){console.error("Agency callback failed",error);res.status(401).send("NOSMO Agency sign-in failed. Please return and try again.")}
+  }catch(error){console.error("Agency callback failed",error);signInFailed(res)}
 });
 app.post("/api/logout",async(req,res)=>{
   if(!sameOrigin(req)){res.status(403).json({error:"FORBIDDEN"});return}
-  const sid=sessionId(req);await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});
+  const sid=sessionId(req);await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);
   try{const config=await getOidc();const redirect=oidc.buildEndSessionUrl(config,{client_id:OIDC_CLIENT_ID,post_logout_redirect_uri:getOrigin(req)});res.json({redirectUrl:redirect.href})}
   catch{res.json({redirectUrl:"/"})}
 });

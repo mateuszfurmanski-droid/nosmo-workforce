@@ -105,6 +105,9 @@ async function runHandoff() {
   });
   workerBase = await listen(workerServer);
   process.env.WORK_APP_BASE_URL = workerBase;
+  // The local fixture must never contact an external identity provider.
+  delete process.env.OIDC_CLIENT_ID;
+  delete process.env.REPL_ID;
 
   const { default: agencyApp } = await import("../../agency/runtime/server.js");
   agencyServer = createServer(agencyApp);
@@ -121,7 +124,7 @@ async function runHandoff() {
     const account = restoring
       ? await call("GET", "/api/person-card/agency/account")
       : await call("POST", "/api/person-card/agency/account", { agencyName: name }, 201);
-    recruiters.push({ call, agencyId: account.agency.agencyId });
+    recruiters.push({ call, sid, agencyId: account.agency.agencyId });
   }
   const [leeds, bradford] = recruiters;
   await requestFor(agencyBase)("GET", "/api/agency/candidates", undefined, 401);
@@ -195,6 +198,24 @@ async function runHandoff() {
     console.log("Worker/Agency restore passed: profiles, roster, placements and agency-scoped consent survived restoration.");
     return;
   }
+
+  const agencyHttp = (path, headers = {}, method = "GET") => fetch(`${agencyBase}${path}`, {
+    headers, method, redirect: "manual", signal: AbortSignal.timeout(8000),
+  });
+  const failedCallback = await agencyHttp("/api/callback", {
+    cookie: "agency_state=qa; agency_code_verifier=qa; agency_return_to=/",
+  });
+  assert.equal(failedCallback.status, 401, "An incomplete sign-in must stop and allow a manual retry");
+  assert.equal(failedCallback.headers.get("location"), null);
+  assert.equal(failedCallback.headers.get("cache-control"), "no-store");
+  assert.match(await failedCallback.text(), /href="\/api\/login">Try signing in again/);
+  for (const name of ["agency_code_verifier", "agency_nonce", "agency_state", "agency_return_to"]) {
+    assert.ok(failedCallback.headers.getSetCookie().some((cookie) => cookie.startsWith(`${name}=;`)), name);
+  }
+  const activeSession = await agencyHttp("/api/auth/user", { cookie: `sid=${leeds.sid}` });
+  assert.equal(activeSession.status, 200);
+  assert.equal(activeSession.headers.get("cache-control"), "no-store");
+  assert.equal((await activeSession.json()).user.id, "qa-a");
 
   const originalInvite = await invite(leeds);
   const preview = await firstWorker("POST", "/api/worker/connection/preview", { token: originalInvite });
@@ -300,7 +321,23 @@ async function runHandoff() {
   assert.ok(restored.applications.some(({ applicationId, stage }) => applicationId === workerApplication.applicationId && stage === "PLACED"));
   assert.ok(restored.events.some(({ applicationId }) => applicationId === workerApplication.applicationId));
   assert.ok((await leeds.call("GET", "/api/agency/activity")).activity.some(({ personId }) => personId === workerApplication.personId));
-  console.log("Worker/Agency HTTP passed: consent, matching, tenant-scoped placements and preserved history after fresh consent.");
+  const leedsCookie = { cookie: `sid=${leeds.sid}` };
+  const rejectedLogout = await agencyHttp("/api/logout", leedsCookie, "POST");
+  assert.equal(rejectedLogout.status, 403);
+  await rejectedLogout.body.cancel();
+  assert.equal((await leeds.call("GET", "/api/auth/user")).user.id, "qa-a");
+
+  const logout = await agencyHttp("/api/logout", { ...leedsCookie, origin: agencyBase }, "POST");
+  assert.equal(logout.status, 200);
+  assert.equal(logout.headers.get("cache-control"), "no-store");
+  assert.ok(logout.headers.getSetCookie().some((cookie) => cookie.startsWith("sid=;")));
+  assert.equal((await logout.json()).redirectUrl, "/");
+  assert.equal((await leeds.call("GET", "/api/auth/user")).user, null);
+  await leeds.call("GET", "/api/agency/pipeline", undefined, 401);
+  assert.equal((await bradford.call("GET", "/api/auth/user")).user.id, "qa-b");
+  assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements.map(({ placementId }) => placementId), [otherPlacement.placement.placementId]);
+
+  console.log("Worker/Agency HTTP passed: sign-in recovery, session logout, consent, matching and tenant-scoped placements.");
   if (fixturePath) {
     // Back up while Leeds access is revoked and Bradford access remains active.
     assert.equal((await secondWorker("POST", "/api/worker/connection/revoke", { agencyId: leeds.agencyId })).revoked, true);
