@@ -1,0 +1,209 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import JSZip from "jszip";
+import {downloadSiteReport,renderSiteReport,reportPhoto,type ReportItem} from "./site-report";
+
+type Evidence = {
+  id: string; site: string; object: string; note: string;
+  recordedAt: string; originalName: string; photo: Blob;
+  category?: "progress" | "before" | "after" | "defect" | "delivery";
+  location?: { latitude: number; longitude: number; accuracy: number; measuredAt: string };
+};
+const DB = "nosmo-site-evidence-v1";
+const STORE = "photos";
+
+async function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE))
+        req.result.createObjectStore(STORE, { keyPath: "id" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("Storage upgrade blocked"));
+  });
+}
+async function transact<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const req = action(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error ?? new Error("Storage transaction aborted"));
+      tx.onerror = () => reject(tx.error ?? new Error("Storage transaction failed"));
+    });
+  } finally { db.close(); }
+}
+function listEvidence() {
+  return transact<Evidence[]>("readonly", store => store.getAll());
+}
+function storeEvidence(record: Evidence) {
+  return transact<IDBValidKey>("readwrite", store => store.add(record));
+}
+function deleteEvidence(id: string) {
+  return transact<undefined>("readwrite", store => store.delete(id));
+}
+function Photo({ blob, alt }: { blob: Blob; alt: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return url ? <img src={url} alt={alt} style={{width:"100%",maxHeight:250,objectFit:"contain"}}/> : null;
+}
+function download(record: Evidence) {
+  const url = URL.createObjectURL(record.photo);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = record.originalName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export default function SiteEvidence() {
+  const [site, setSite] = useState("");
+  const [object, setObject] = useState("");
+  const [note, setNote] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [category, setCategory] = useState<NonNullable<Evidence["category"]>>("progress");
+  const [location, setLocation] = useState<Evidence["location"]>();
+  const [locating, setLocating] = useState(false);
+  const locationRequest = useRef(0);
+  const [records, setRecords] = useState<Evidence[]>([]);
+  const [filter, setFilter] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  useEffect(() => {
+    let active = true;
+    listEvidence().then(rows => {
+      if (active) { setRecords(rows); setReady(true); }
+    }).catch(() => { if (active) setError("Local photo storage unavailable. No photo was saved."); });
+    return () => { active = false; };
+  }, []);
+  function pick(file: File | undefined) {
+    if (!file) return;
+    setMessage(""); setError("");
+    if (!file.type.startsWith("image/") || file.size > 25 * 1024 * 1024 || !file.size) {
+      setError("Select an image up to 25 MB."); setPhoto(null); locationRequest.current += 1; setLocating(false); setLocation(undefined); return;
+    }
+    locationRequest.current += 1; setLocating(false); setLocation(undefined); setPhoto(file);
+  }
+  function locate() {
+    if (!navigator.geolocation) { setError("Location unavailable on this device."); return; }
+    const request = ++locationRequest.current;
+    setLocating(true); setLocation(undefined); setError("");
+    navigator.geolocation.getCurrentPosition(position => {
+      if (request !== locationRequest.current) return;
+      setLocation({latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy:position.coords.accuracy,measuredAt:new Date(position.timestamp).toISOString()});
+      setLocating(false);
+    }, () => { if (request === locationRequest.current) { setLocating(false); setError("Location not obtained. You may save without it."); } }, {enableHighAccuracy:true,timeout:10000,maximumAge:0});
+  }
+  async function save() {
+    if (!ready || !photo || !site.trim() || pending.current) return;
+    pending.current = true; setBusy(true); setError(""); setMessage("");
+    try {
+      const record: Evidence = {
+        id: crypto.randomUUID(), site: site.trim(), object: object.trim(), note: note.trim(),
+        recordedAt: new Date().toISOString(), originalName: photo.name, photo, category, location
+      };
+      await storeEvidence(record);
+      setRecords(old => [record, ...old]);
+      setPhoto(null); setNote(""); setObject(""); setLocation(undefined);
+      setMessage("Saved on this device.");
+    } catch { setError("Photo not saved. Check local storage and retry."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  async function remove(id: string) {
+    if (pending.current || !window.confirm("Delete this local photo permanently?")) return;
+    pending.current = true; setBusy(true); setError(""); setMessage("");
+    try {
+      await deleteEvidence(id);
+      setRecords(old => old.filter(row => row.id !== id));
+      setMessage("Local photo deleted.");
+    } catch { setError("Photo could not be deleted."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  const filtered = records.filter(row => !filter || row.site === filter).sort((a,b)=>b.recordedAt.localeCompare(a.recordedAt));
+  function exportRegister() {
+    const payload = {schema:"nosmo.site-evidence-register.v1",exportedAt:new Date().toISOString(),records:filtered.map(({photo,...metadata})=>({...metadata,bytes:photo.size,mimeType:photo.type}))};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
+    const a=document.createElement("a"); a.href=url; a.download="nosmo-site-evidence-register.json"; document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  async function exportPack() {
+    if (!filtered.length || pending.current) return;
+    pending.current = true; setBusy(true); setError(""); setMessage("");
+    try {
+      const zip = new JSZip();
+      const manifest = filtered.map(({photo,...metadata})=>{
+        const extension = photo.type === "image/png" ? "png" : photo.type === "image/jpeg" ? "jpg" : photo.type === "image/webp" ? "webp" : "bin";
+        const path = "photos/"+metadata.id+"."+extension;
+        zip.file(path,photo);
+        return {...metadata,path,bytes:photo.size,mimeType:photo.type};
+      });
+      zip.file("manifest.json",JSON.stringify({schema:"nosmo.site-evidence-pack.v1",exportedAt:new Date().toISOString(),records:manifest},null,2));
+      const blob=await zip.generateAsync({type:"blob"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="nosmo-site-evidence.zip";document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+      setMessage("Evidence pack prepared for download. Share only with authorised recipients.");
+    } catch {setError("Evidence pack could not be prepared. Download originals individually.");}
+    finally {pending.current=false;setBusy(false);}
+  }
+  async function exportReport() {
+    if (!filtered.length || pending.current) return;
+    pending.current=true;setBusy(true);setError("");setMessage("");
+    try {
+      const items:ReportItem[]=[];
+      for(const row of filtered) {
+        const fields:ReportItem["fields"]=[["Site",row.site],["Object / location",row.object || "Not specified"],["Category",row.category ?? "progress"],["Recorded",row.recordedAt],["Notes",row.note || "None"],["Evidence ID",row.id]];
+        if(row.location) fields.push(["GPS at tagging",row.location.latitude+", "+row.location.longitude+" (accuracy "+Math.round(row.location.accuracy)+" m; "+row.location.measuredAt+")"]);
+        let image:string|undefined;
+        try { image=await reportPhoto(row.photo); } catch {fields.push(["Image","Preview unavailable; original retained in the evidence pack."]);}
+        items.push({heading:row.object || row.site,fields,image});
+      }
+      downloadSiteReport(renderSiteReport("Site photo report","Selected records, as recorded on this device. GPS, if included, is location at tagging, not independently verified capture location. Images are previews; use the ZIP for originals.",items,new Date().toISOString()),"nosmo-site-photo-report.html");
+      setMessage("Printable report prepared. Open the downloaded file and choose Print / Save as PDF.");
+    }catch{setError("Report could not be generated. Try exporting fewer records.");}
+    finally{pending.current=false;setBusy(false);}
+  }
+  const fieldStyle = {display:"grid",gap:4,marginTop:10};
+  const inputStyle = {width:"100%",minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)",boxSizing:"border-box" as const};
+  return <div aria-label="Site photo evidence">
+    <p>Keep work photos by site and object. Local storage only; no cloud sync. Export important evidence before clearing app data.</p>
+    <label style={fieldStyle}>Site / project (required)<input style={inputStyle} value={site} maxLength={120} onChange={e=>setSite(e.target.value)} disabled={busy}/></label>
+    <label style={fieldStyle}>Object / location (optional)<input style={inputStyle} value={object} maxLength={120} placeholder="e.g. Door D-017" onChange={e=>setObject(e.target.value)} disabled={busy}/></label>
+    <label style={fieldStyle}>Photo type<select style={inputStyle} value={category} disabled={busy} onChange={e=>setCategory(e.target.value as NonNullable<Evidence["category"]>)}><option value="progress">Progress</option><option value="before">Before</option><option value="after">After</option><option value="defect">Defect / snag</option><option value="delivery">Delivery</option></select></label>
+    <label style={fieldStyle}>Notes<textarea style={inputStyle} value={note} maxLength={1000} onChange={e=>setNote(e.target.value)} disabled={busy}/></label>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:12}}>
+      <label className="camera-capture">Take photo<input type="file" accept="image/*" capture="environment" disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/></label>
+      <label className="camera-capture">Import photo<input type="file" accept="image/*" disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/></label>
+    </div>
+    {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
+    {photo && <div style={{marginTop:10}}><button type="button" disabled={busy || locating} onClick={locate}>{locating?"Getting location…":"Attach current GPS (optional)"}</button>{location && <p>Location at tagging: {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)} (±{Math.round(location.accuracy)} m) <button type="button" disabled={busy} onClick={()=>setLocation(undefined)}>Remove GPS</button></p>}</div>}
+    <button type="button" className="camera-save" disabled={!ready || !photo || !site.trim() || busy || locating} onClick={save}>{busy ? "Working…" : "Save site photo"}</button>
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+    <h3>Site gallery ({records.length})</h3>
+    <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
+    <button type="button" disabled={!filtered.length || busy} onClick={exportRegister}>Export register (JSON, metadata only)</button>
+    <button type="button" disabled={!filtered.length || busy} onClick={exportPack}>Export photos and register (ZIP)</button>
+    <button type="button" disabled={!filtered.length || busy} onClick={exportReport}>Printable photo report / Save as PDF</button>
+    {ready && !filtered.length && <p>No saved photos for this selection.</p>}
+    {filtered.map(row=><article key={row.id} style={{marginTop:12,padding:10,border:"1px solid var(--line)",borderRadius:8,overflowWrap:"anywhere"}}>
+      <Photo blob={row.photo} alt={row.object || row.site}/>
+      <strong>{row.site}</strong>{row.object && <p>{row.object}</p>}
+      <p>Recorded: {new Date(row.recordedAt).toLocaleString()} · {row.category ?? "progress"}</p>{row.location && <p>GPS at tagging: {row.location.latitude.toFixed(5)}, {row.location.longitude.toFixed(5)} (±{Math.round(row.location.accuracy)} m)</p>}{row.note && <p>{row.note}</p>}
+      <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+        <button type="button" onClick={()=>download(row)}>Download original</button>
+        <button type="button" disabled={busy} onClick={()=>remove(row.id)}>Delete</button>
+      </div>
+    </article>)}
+  </div>;
+}

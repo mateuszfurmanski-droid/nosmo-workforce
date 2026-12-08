@@ -1,11 +1,9 @@
 import crypto from "node:crypto";
 import pg from "pg";
+import { agencyDatabaseOptions } from "../../../database-options.js";
 
 const {Pool}=pg;
-const pool=new Pool({
-  connectionString:process.env.DATABASE_URL,
-  ssl:process.env.NODE_ENV==="production"?{rejectUnauthorized:false}:undefined,
-});
+const pool=new Pool(agencyDatabaseOptions());
 
 function clean(value,max=180){
   if(typeof value!=="string")return undefined;

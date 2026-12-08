@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import cookieParser from "cookie-parser";
 import pg from "pg";
+import { agencyDatabaseOptions } from "./database-options.js";
 import * as oidc from "openid-client";
 
 const {Pool}=pg;
 const __dirname=path.dirname(fileURLToPath(import.meta.url));
 const app=express();
-const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.NODE_ENV==="production"?{rejectUnauthorized:false}:undefined});
+const pool=new Pool(agencyDatabaseOptions());
 const SESSION_COOKIE="sid";
 const SESSION_TTL_MS=7*24*60*60*1000;
 const OIDC_COOKIE_TTL_MS=10*60*1000;
