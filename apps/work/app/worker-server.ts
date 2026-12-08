@@ -1,6 +1,6 @@
 import { neon } from "@neondatabase/serverless";
-import { parseAvailabilityDate } from "./availability-date";
-import { parseWorkerInviteToken } from "./worker-invite";
+import { parseAvailabilityDate } from "./availability-date.ts";
+import { parseWorkerInviteToken } from "./worker-invite.ts";
 
 type Sql = ReturnType<typeof neon<false, false>>;
 type JsonRecord = Record<string, unknown>;
