@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import {downloadSiteReport,renderSiteReport,type ReportItem} from "./site-report";
 import InspectionChecklist from "./site-inspection-checklist-ui";
+import SiteCertificates from "./site-certificates";
 import {appendChecklist} from "./site-inspection-checklist";
 import {ACTION_EMPTY,actionBucket,localDay,validateAction,type ActionTracking,type ActionState} from "./site-safety-actions";
 
@@ -24,6 +25,7 @@ function download(rows:SafetyRecord[],full=false) {
 }
 export default function SiteSafety() {
   const [site,setSite]=useState("");
+  const [certificatesOpen,setCertificatesOpen]=useState(false);
   const [kind,setKind]=useState<Kind>("inspection");
   const [title,setTitle]=useState("");
   const [details,setDetails]=useState("");
@@ -93,5 +95,9 @@ export default function SiteSafety() {
       <strong>{row.title}</strong><p>{labels[row.kind]} · {row.site} · DRAFT</p><p>{new Date(row.recordedAt).toLocaleString()}</p><p>{row.details}</p>{row.action&&<p>Follow-up: {row.action}</p>}{row.owner&&<p>Proposed owner: {row.owner}</p>}{row.action&&<p>Action: {bucket(row)==="reported-done"?"Reported done — not verified":bucket(row)}{row.tracking?.dueDate?" · Target "+row.tracking.dueDate:""}</p>}{row.tracking?.completionNote&&<p>Reported completion: {row.tracking.completionNote}</p>}
       <button type="button" onClick={()=>edit(row)}>Edit draft</button> <button type="button" onClick={()=>remove(row.id)}>Delete draft</button>
     </article>)}
+    <details style={{marginTop:16,border:"1px solid var(--line)",padding:10}} onToggle={e=>{if(e.currentTarget.open)setCertificatesOpen(true);}}>
+      <summary>Certificate register (draft metadata)</summary>
+      {certificatesOpen&&<SiteCertificates/>}
+    </details>
   </section>;
 }

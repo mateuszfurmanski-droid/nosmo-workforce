@@ -7,6 +7,7 @@ on:
       - worker-gallery-review-p1
       - worker-safety-actions-p1
       - worker-safety-checklists-p1
+      - worker-safety-certificates-p1
     paths:
       - apps/work/**
       - .github/scripts/worker-browser-qa.py
