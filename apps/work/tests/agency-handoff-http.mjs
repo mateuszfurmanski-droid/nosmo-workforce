@@ -231,11 +231,39 @@ try {
   const review = await leeds.call("POST", placementPath("QA Invalid Date"), {}, 409);
   assert.equal(review.error, "NEXUS_PLACEMENT_READINESS_REVIEW_REQUIRED");
   assert.ok(review.readiness.reasons.includes("Availability date needs confirmation"));
+  const workerApplication = byName.get("QA Worker B");
+  await leeds.call("PATCH", `/api/agency/applications/${workerApplication.applicationId}`, { stage: "SHORTLISTED" });
+  await leeds.call("POST", `/api/person-card/agency/candidates/${workerApplication.personId}/actions`, { actionType: "PROFILE_VIEWED" }, 201);
   const placed = await leeds.call("POST", placementPath("QA Worker B"), { startDate: "2030-06-01" }, 201);
   assert.equal(placed.placement.status, "PLACED");
   assert.equal((await leeds.call("GET", "/api/agency/pipeline")).placements.length, 1);
   assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements, []);
-  console.log("Worker/Agency HTTP passed: consent, private roster import, explainable matching, and placement readiness across two tenants.");
+
+  const rosterPlacement = await leeds.call("POST", placementPath("QA Imported Worker"), { readinessConfirmed: true }, 201);
+  await accept(secondWorker, await invite(bradford), secondProfile);
+  const otherApplication = (await matchJoiners(bradford, "2030-06-03")).find(({ displayName }) => displayName === "QA Worker B");
+  const otherPlacement = await bradford.call("POST", `/api/agency/applications/${otherApplication.applicationId}/placement`, {}, 201);
+  assert.equal((await secondWorker("POST", "/api/worker/connection/revoke", { agencyId: leeds.agencyId })).revoked, true);
+
+  const leedsPipeline = () => leeds.call("GET", "/api/agency/pipeline");
+  const requestPath = `/api/person-card/agency/v1/requests/${placed.placement.requestId}/applications`;
+  const revokedPipeline = await leedsPipeline();
+  assert.ok(!revokedPipeline.applications.some(({ applicationId }) => applicationId === workerApplication.applicationId));
+  assert.ok(!revokedPipeline.events.some(({ applicationId }) => applicationId === workerApplication.applicationId));
+  assert.deepEqual(revokedPipeline.placements.map(({ placementId }) => placementId), [rosterPlacement.placement.placementId]);
+  assert.ok(!(await leeds.call("GET", requestPath)).applications.some(({ displayName }) => displayName === "QA Worker B"));
+  assert.ok(!(await leeds.call("GET", "/api/agency/activity")).activity.some(({ personId }) => personId === workerApplication.personId));
+  const ask = await leeds.call("POST", "/api/agency/nexus/query", { query: "Show matches" });
+  assert.ok(!ask.evidence.some(({ displayName }) => displayName === "QA Worker B"));
+  assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements.map(({ placementId }) => placementId), [otherPlacement.placement.placementId]);
+
+  await accept(secondWorker, await invite(leeds), secondProfile);
+  const restored = await leedsPipeline();
+  assert.ok(restored.placements.some(({ placementId }) => placementId === placed.placement.placementId));
+  assert.ok(restored.applications.some(({ applicationId, stage }) => applicationId === workerApplication.applicationId && stage === "PLACED"));
+  assert.ok(restored.events.some(({ applicationId }) => applicationId === workerApplication.applicationId));
+  assert.ok((await leeds.call("GET", "/api/agency/activity")).activity.some(({ personId }) => personId === workerApplication.personId));
+  console.log("Worker/Agency HTTP passed: consent, matching, tenant-scoped placements and preserved history after fresh consent.");
 } finally {
   if (workerServer?.listening) await new Promise((resolve) => workerServer.close(resolve));
   if (agencyServer?.listening) await new Promise((resolve) => agencyServer.close(resolve));

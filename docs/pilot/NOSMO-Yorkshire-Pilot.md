@@ -36,6 +36,8 @@ CI sprawdza zaproszenie, zgodę, dostępność, cofnięcie zgody i import rejest
 
 Dopasowanie w Agency wymaga sprawdzenia przy niepotwierdzonych datach lub lokalizacji. Niedostępność i data dostępności późniejsza od rozpoczęcia zlecenia dają status BLOCKED. Scenariusz CI sprawdza powody wyświetlane przy próbie przypisania oraz zapis przypisania kandydata READY w jego agencji.
 
+Cofnięcie zgody ukrywa aplikacje, przypisania i zdarzenia powiązane z profilem Worker w danej agencji. Rekordy zostają w bazie, a nowe zaproszenie i ponowna zgoda przywracają widok tych samych rekordów. Własny rejestr agencji pozostaje dostępny, a dostęp innych agencji nadal wynika z ich osobnych zgód.
+
 Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczestnika rezerwowego. Proponowany zakres to 1–2 rekruterów na agencję, 4–6 testerów po stronie Worker i jeden rodzaj zlecenia terminowego. Pierwsze przejście wykorzystuje tylko fikcyjne profile, certyfikaty i CV. Nowe zaproszenia przechowują token we fragmencie linku, a Worker usuwa go z paska adresu przed sprawdzeniem zaproszenia. Kontakt z firmami nastąpi po akceptacji Mateusza.
 
 | Dni | Cel | Dowód |
