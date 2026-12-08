@@ -29,6 +29,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +44,20 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var shareQueue: NativeShareQueue
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
+    private var pendingCameraFile: File? = null
+    private var pendingCameraUri: Uri? = null
+
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val callback = pendingFiles
+        val file = pendingCameraFile
+        val uri = pendingCameraUri
+        pendingFiles = null
+        pendingCameraFile = null
+        pendingCameraUri = null
+        val valid = success && callback != null && uri != null && file != null && file.isFile && file.length() > 0L
+        if (!valid) file?.delete()
+        callback?.onReceiveValue(if (valid && uri != null) arrayOf(uri) else null)
+    }
     private var awaitingAckId: String? = null
     private var showingWeb = false
 
@@ -54,8 +70,8 @@ class MainActivity : ComponentActivity() {
             data?.data != null -> arrayOf(data.data!!)
             else -> null
         }
-        callback.onReceiveValue(uris)
         pendingFiles = null
+        callback.onReceiveValue(uris?.filter { it.scheme == "content" }?.toTypedArray()?.takeIf { it.isNotEmpty() })
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -67,6 +83,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         shareQueue = NativeShareQueue(this)
+        pruneCameraCache()
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
@@ -102,15 +119,30 @@ class MainActivity : ComponentActivity() {
                     filePathCallback: ValueCallback<Array<Uri>>,
                     fileChooserParams: FileChooserParams,
                 ): Boolean {
-                    pendingFiles?.onReceiveValue(null)
+                    val origin = webView.url?.let(Uri::parse)
+                    if (origin?.scheme != "https" || origin.host != APP_HOST || pendingFiles != null) {
+                        filePathCallback.onReceiveValue(null)
+                        return true
+                    }
                     pendingFiles = filePathCallback
+                    val accepted = fileChooserParams.acceptTypes.flatMap { it.split(",") }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                    if (fileChooserParams.isCaptureEnabled && accepted.isNotEmpty() && accepted.all { it.startsWith("image/") }) {
+                        if (launchWorkCamera()) return true
+                        Toast.makeText(this@MainActivity, "Camera unavailable. Choose an image instead.", Toast.LENGTH_SHORT).show()
+                    }
                     val pickerIntent = runCatching { fileChooserParams.createIntent() }.getOrElse {
                         Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
+                            type = accepted.singleOrNull() ?: "*/*"
                         }
                     }
-                    filePicker.launch(pickerIntent)
+                    try {
+                        filePicker.launch(pickerIntent)
+                    } catch (_: Exception) {
+                        pendingFiles = null
+                        filePathCallback.onReceiveValue(null)
+                        Toast.makeText(this@MainActivity, "File picker unavailable.", Toast.LENGTH_SHORT).show()
+                    }
                     return true
                 }
             }
@@ -127,6 +159,30 @@ class MainActivity : ComponentActivity() {
         })
 
         if (!handleShareIntent(intent)) showWebApp()
+    }
+
+    private fun launchWorkCamera(): Boolean {
+        return try {
+            val folder = File(cacheDir, "work-camera").apply { mkdirs() }
+            val file = File.createTempFile("capture-", ".jpg", folder)
+            pendingCameraFile = file
+            val uri = FileProvider.getUriForFile(this, "$packageName.workcamera", file)
+            pendingCameraUri = uri
+            takePicture.launch(uri)
+            true
+        } catch (_: Exception) {
+            pendingCameraFile?.delete()
+            pendingCameraFile = null
+            pendingCameraUri = null
+            false
+        }
+    }
+
+    private fun pruneCameraCache() {
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        File(cacheDir, "work-camera").listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) file.delete()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -454,6 +510,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null
+        pendingCameraFile?.delete()
+        pendingCameraFile = null
+        pendingCameraUri = null
         webView.removeJavascriptInterface("NosmoAndroid")
         webView.stopLoading()
         webView.destroy()
