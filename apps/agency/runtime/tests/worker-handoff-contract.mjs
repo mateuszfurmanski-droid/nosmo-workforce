@@ -52,12 +52,30 @@ assert.ok(workerServer.includes("connectedAgencies"), "Worker status response mu
 
 assert.ok(workerPage.includes('credentials: "same-origin"'), "Worker API requests must remain same-origin");
 assert.ok(workerPage.includes('>("/status")'), "Worker must load the canonical status");
-assert.ok(workerPage.includes('>(`/connection?token='), "Worker must preview an invite before consent");
+assert.ok(workerPage.includes('>("/connection/preview",'), "Worker must preview an invite before consent");
+for (const pathName of ["server.js", "compat.js"]) {
+  const source = fs.readFileSync(path.join(runtime, pathName), "utf8");
+  assert.match(source, /\.hash\s*=\s*new URLSearchParams\(\{connect:\s*token\}\)/);
+  assert.doesNotMatch(source, /searchParams.set\("inviteToken"/);
+}
 assert.ok(workerPage.includes('workerApi("/connection"'), "Worker must accept the reviewed invite");
 assert.ok(workerPage.includes("Approve recruiter-safe Work Profile access"), "Worker consent copy missing");
 assert.ok(workerPage.includes("Future status changes update automatically"), "Post-consent status sync copy missing");
 assert.ok(!workerPage.includes("Person Card Freeware"), "Retired Person Card donor returned to Worker");
 assert.ok(!workerPage.includes("Emergency Core"), "Emergency must remain outside Worker");
+
+const revoke = workerServer.slice(workerServer.indexOf("async function revokeConnection("), workerServer.indexOf("function assertSameOrigin("));
+assert.match(revoke, /requireIdentity\(request\)/);
+assert.match(revoke, /!request\.headers\.get\("origin"\)/);
+assert.match(revoke, /findPersonId\(sql, identity\)/);
+assert.doesNotMatch(revoke, /body\.personId|body\.email/);
+assert.match(revoke, /UPDATE nexus_person_agency_access_grants\s+SET status = 'REVOKED', revoked_at = now\(\), updated_at = now\(\)\s+WHERE person_id = \$\{worker\.personId\}\s+AND agency_id = \$\{agencyId\}\s+AND scope = 'RECRUITER_SAFE'\s+AND status = 'ACTIVE'/);
+assert.match(workerServer, /method === "POST" && route === "connection\/revoke"/);
+assert.match(workerPage, /window\.confirm\(\x60Disconnect/);
+assert.match(workerPage, /workerApi\("\/connection\/revoke",\s*\{\s*method: "POST"/);
+assert.match(workerPage, /JSON\.stringify\(\{ agencyId: agency\.agencyId \}\)/);
+assert.match(workerPage, /setConnectedAgencies\(\(current\) => current\.filter/);
+assert.match(fs.readFileSync(path.join(runtime, "server.js"), "utf8"), /g\.agency_id=\$1 and g\.status='ACTIVE' and g\.scope='RECRUITER_SAFE'/);
 
 console.log(JSON.stringify({
   schema: "nosmo-worker-agency-handoff-contract/v2",

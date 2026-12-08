@@ -22,8 +22,8 @@ test("Android registers one deliberate Share Target without broad private-data p
 });
 
 test("the Android package follows the public NOSMO Work V1 version line", () => {
-  assert.match(build, /versionCode\s*=\s*10104/);
-  assert.match(build, /versionName\s*=\s*"1\.0104"/);
+  assert.match(build, /versionCode\s*=\s*10218/);
+  assert.match(build, /versionName\s*=\s*"1\.0218"/);
   assert.doesNotMatch(build, /versionName\s*=\s*"0\.2\.0"/);
 });
 
@@ -57,9 +57,12 @@ test("confirmed native items use a bounded acknowledged queue", () => {
   assert.match(queue, /MAX_ITEMS = 20/);
   assert.match(queue, /fun enqueue/);
   assert.match(queue, /fun acknowledge/);
-  assert.match(activity, /addJavascriptInterface\(AndroidBridge\(\), "NosmoAndroid"\)/);
+  assert.match(activity, /addWebMessageListener\(this, "NosmoAndroid", setOf\(bundledApp.origin\)\)/);
+  assert.match(activity, /isMainFrame && bundledApp.owns\(sourceOrigin\)/);
+  assert.doesNotMatch(activity, /addJavascriptInterface/);
   assert.match(activity, /window\.__NOSMO_RECEIVE_NATIVE_SHARE__/);
-  assert.match(activity, /mateusz-furmanski-job-hub\.mateusz-furmanski\.chatgpt\.site/);
+  assert.match(activity, /webView.loadUrl\(bundledApp.startUrl\)/);
+  assert.doesNotMatch(activity, /chatgpt\.site/);
   assert.doesNotMatch(activity, /asia-job-hub/);
 });
 
@@ -75,7 +78,7 @@ test("parsing normalizes UK numbers and extracts job and contact fields locally"
 
 test("the web layer saves only confirmed shares and resolves duplicates explicitly", () => {
   assert.match(page, /__NOSMO_RECEIVE_NATIVE_SHARE__/);
-  assert.match(page, /NosmoAndroid\?: \{ ackShare/);
+  assert.match(page, /bridge\.postMessage\(id\)/);
   assert.match(page, /findNativeContactDuplicate/);
   assert.match(page, /findNativeJobDuplicate/);
   assert.match(page, /normaliseContactPhone\(payload\.phone\)/);
@@ -84,5 +87,48 @@ test("the web layer saves only confirmed shares and resolves duplicates explicit
   assert.match(page, /Discard/);
   assert.match(page, /className="native-share-conflict"/);
   assert.match(css, /V1\.0100: confirmed Android Share intake/);
-  assert.match(page, /NOSMO WORK · V1\.0105/);
+  assert.match(page, /NOSMO WORK · V1\.0218/);
+});
+
+test("Android Work Camera requests a full image only on deliberate image capture", async () => {
+  const paths = await readFile(new URL("../android-app/app/src/main/res/xml/work_camera_paths.xml", import.meta.url), "utf8");
+  assert.match(manifest, /androidx\.core\.content\.FileProvider/);
+  assert.match(manifest, /android:authorities="\$\{applicationId\}\.workcamera"/);
+  assert.match(manifest, /android:exported="false"\s+android:grantUriPermissions="true"/);
+  assert.match(paths, /<cache-path name="work_camera" path="work-camera\/"\s*\/>/);
+  assert.doesNotMatch(paths, /<root-path|<external-path|<files-path/);
+  assert.match(activity, /ActivityResultContracts\.TakePicture\(\)/);
+  assert.match(activity, /isCaptureEnabled && accepted\.isNotEmpty\(\) && accepted\.all/);
+  assert.match(activity, /FileProvider\.getUriForFile/);
+  assert.match(activity, /takePicture\.launch\(uri\)/);
+  assert.match(activity, /file\.length\(\) > 0L/);
+  assert.match(activity, /if \(!valid\) file\?\.delete\(\)/);
+  assert.match(activity, /Camera unavailable\. Choose an image instead\./);
+  assert.match(activity, /pruneCameraCache\(\)/);
+  assert.doesNotMatch(manifest, /android\.permission\.CAMERA|READ_MEDIA_IMAGES/);
+});
+test("native chooser rejects untrusted origins, overlapping requests and file URIs", () => {
+  assert.match(activity, /!bundledApp.owns\(origin\) \|\| pendingFiles != null/);
+  assert.match(activity, /filter \{ it\.scheme == "content" \}/);
+  assert.match(activity, /File picker unavailable\./);
+});
+
+test("location permission is requested for the current Worker page and is never remembered by WebView", () => {
+  assert.match(manifest, /android.permission.ACCESS_COARSE_LOCATION/);
+  assert.doesNotMatch(manifest, /ACCESS_BACKGROUND_LOCATION/);
+  assert.match(activity, /!bundledApp.owns\(Uri.parse\(origin\)\)/);
+  assert.match(activity, /requestLocation.launch\(locationPermissions\)/);
+  assert.match(activity, /callback.invoke\(origin, true, false\)/);
+});
+
+test("Agency keeps its bundled workspace offline and opens the configured pilot only on tap", async () => {
+  const source = await readFile(new URL(
+    "../../agency/android-app/src/main/java/tech/nosmo/agency/AgencyActivity.kt", import.meta.url,
+  ), "utf8");
+  assert.ok(source.includes('offlineHost = "agency.android.nosmo.invalid"'));
+  assert.ok(source.includes("BundledWebApp(this, offlineHost)"));
+  assert.match(source, /if \(!BuildConfig\.AGENCY_WEB_HOST\.endsWith\("\.invalid"\)\)/);
+  assert.match(source, /setOnClickListener \{\s*val portal = Uri\.parse\("https:\/\/\$\{BuildConfig\.AGENCY_WEB_HOST\}\/api\/pilot"\)/);
+  assert.ok(source.includes("startActivity(Intent(Intent.ACTION_VIEW, portal))"));
+  assert.ok(source.includes("webView.loadUrl(app.startUrl)"));
 });

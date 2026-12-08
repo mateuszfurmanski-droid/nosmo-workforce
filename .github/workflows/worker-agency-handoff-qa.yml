@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - pilot/worker-consent-revoke
     paths:
       - apps/work/**
       - apps/agency/runtime/**
+      - apps/agency/legacy/v1.0024/database/**
       - .github/workflows/worker-agency-handoff-qa.yml
   pull_request:
     branches:
@@ -14,6 +16,7 @@ on:
     paths:
       - apps/work/**
       - apps/agency/runtime/**
+      - apps/agency/legacy/v1.0024/database/**
       - .github/workflows/worker-agency-handoff-qa.yml
   workflow_dispatch:
 
@@ -26,6 +29,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Syntax and Worker Agency handoff contract
         shell: bash
         run: |
@@ -36,4 +41,72 @@ jobs:
           node --check apps/agency/runtime/api/person-card/onboarding/availability.js
           node apps/agency/runtime/tests/contract.mjs
           node apps/agency/runtime/tests/worker-handoff-contract.mjs
+          node --test apps/agency/runtime/tests/database-options.test.mjs
           node --test apps/work/tests/availability-broadcast.test.mjs apps/work/tests/source-identity.test.mjs
+
+  invite-history-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: workforce-ci-only
+          POSTGRES_DB: nosmo_handoff_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 3s --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Test distinct agencies, revocation and fresh invites on PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          {
+            printf '%s\n' 'CREATE TABLE users (id varchar PRIMARY KEY);'
+            printf '%s\n' 'CREATE TABLE nexus_pm_people (person_id text PRIMARY KEY);'
+            cat apps/agency/legacy/v1.0024/database/001-person-card-agency-persistence.sql
+            cat apps/agency/runtime/migrations/001-multi-agency-invite-history.sql
+            cat apps/agency/runtime/tests/multi-agency-invite-history.sql
+          } | docker exec -i "$PG_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/work/package-lock.json
+
+      - name: Install Worker dependencies
+        working-directory: apps/work
+        run: npm run install:ci
+
+      - name: Install Agency runtime dependencies
+        working-directory: apps/agency/runtime
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Verify HTTP handoff and restore a synthetic PostgreSQL backup
+        env:
+          DATABASE_URL: postgres://postgres:workforce-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/nosmo_handoff_ci
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir=$(mktemp -d)
+          trap 'rm -rf -- "$temp_dir"' EXIT
+          export HANDOFF_RESTORE_FIXTURE="$temp_dir/fixture.json"
+          export HANDOFF_IDENTITY_PEPPER
+          HANDOFF_IDENTITY_PEPPER=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
+
+          node --experimental-transform-types apps/work/tests/agency-handoff-http.mjs
+          docker exec "$PG_CONTAINER" pg_dump -U postgres --format=custom --no-owner --no-privileges \
+            nosmo_handoff_ci > "$temp_dir/handoff.dump"
+          docker exec "$PG_CONTAINER" createdb -U postgres --template=template0 nosmo_handoff_restore_ci
+          docker exec -i "$PG_CONTAINER" pg_restore -U postgres --exit-on-error --single-transaction \
+            --dbname=nosmo_handoff_restore_ci < "$temp_dir/handoff.dump"
+          DATABASE_URL="${DATABASE_URL%/*}/nosmo_handoff_restore_ci" \
+            node --experimental-transform-types apps/work/tests/agency-handoff-http.mjs

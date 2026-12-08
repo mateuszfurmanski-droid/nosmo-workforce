@@ -31,6 +31,45 @@ def settled():
 
 
 try:
+    driver.set_window_size(390, 844)
+    driver.get(BASE_URL)
+    settled()
+    profile_title = (By.CSS_SELECTOR, ".profile-top h2")
+    assert driver.find_element(*profile_title).text == "NOSMO Worker"
+    wait.until(lambda browser: browser.execute_script("return localStorage.getItem('mateusz-job-hub')") == "[]")
+
+    driver.find_element(By.CSS_SELECTOR, ".profile-actions button").click()
+    edit = driver.find_element(By.CSS_SELECTOR, ".backdrop form")
+    for field in ("name", "email", "applicationEmail", "travel"):
+        assert edit.find_element(By.NAME, field).get_attribute("value") == "", field
+    edit.find_element(By.NAME, "name").send_keys("QA Worker")
+    edit.find_element(By.NAME, "email").send_keys("qa.worker@example.invalid")
+    edit.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    wait.until(lambda browser: browser.find_element(*profile_title).text == "QA Worker")
+
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[2].click()
+    driver.find_element(By.CSS_SELECTOR, ".jobs-add-button").click()
+    job = driver.find_element(By.CSS_SELECTOR, ".backdrop form")
+    job.find_element(By.NAME, "company").send_keys("QA Leeds Joinery")
+    job.find_element(By.NAME, "role").send_keys("Site joiner")
+    job.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    wait.until(lambda browser: browser.execute_script(
+        "return JSON.parse(localStorage.getItem('mateusz-job-hub')).some(job => job.company === 'QA Leeds Joinery')"
+    ))
+
+    # Existing records must survive even if the old seed/version metadata is absent.
+    driver.execute_script("localStorage.removeItem('mateusz-jobs-seed-version'); localStorage.removeItem('mateusz-location-version');")
+    driver.refresh()
+    settled()
+    wait.until(lambda browser: browser.find_element(*profile_title).text == "QA Worker")
+    wait.until(lambda browser: browser.execute_script(
+        "return JSON.parse(localStorage.getItem('mateusz-job-hub')).some(job => job.company === 'QA Leeds Joinery')"
+    ))
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[2].click()
+    wait.until(lambda browser: "QA Leeds Joinery" in browser.find_element(By.TAG_NAME, "body").text)
+    driver.get("about:blank")
+    driver.execute_cdp_cmd("Storage.clearDataForOrigin", {"origin": BASE_URL.rstrip("/"), "storageTypes": "all"})
+
     for width, height in [(320, 720), (390, 844), (673, 841), (844, 390)]:
         driver.set_window_size(width, height)
         driver.get(BASE_URL)
@@ -95,7 +134,218 @@ try:
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
-    assert len(driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')) == 4
+    modules = driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')
+    assert len(modules) == 6, [module.text for module in modules]
+    module_labels = [module.text.strip() for module in modules]
+    assert module_labels[2:5] == ["Work Camera", "Site Safety", "Site Diary"], module_labels
+
+    def open_tool(name, selector):
+        driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
+        wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
+        button = next(b for b in driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module') if name in b.text)
+        driver.execute_script("arguments[0].click()", button)
+        return wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, selector))
+
+    gallery_selector = '[aria-label="Site photo evidence"]'
+    gallery = open_tool("Work Camera", gallery_selector)
+    fixture = ARTIFACTS / "test-site-evidence.png"
+    import base64
+    fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
+    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
+    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    from selenium.webdriver.support.ui import Select
+    Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("before")
+    gallery.find_element(By.CSS_SELECTOR, "textarea").send_keys("QA evidence")
+    upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
+    driver.execute_script("arguments[0].style.display='block'", upload)
+    upload.send_keys(str(fixture.resolve()))
+    save = gallery.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Saved on this device." in gallery.text)
+    driver.refresh()
+    settled()
+    gallery = open_tool("Work Camera", gallery_selector)
+    wait.until(lambda browser: "Door D-017" in gallery.text)
+    assert "QA evidence" in gallery.text
+    inspect = gallery.find_element(By.CSS_SELECTOR, 'button[aria-label="Inspect photo: Door D-017"]')
+    driver.execute_script("arguments[0].click()", inspect)
+    viewer = wait.until(lambda browser: gallery.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
+    driver.execute_script("arguments[0].click()", viewer.find_element(By.CSS_SELECTOR, '[aria-label="Zoom in"]'))
+    wait.until(lambda browser: viewer.find_element(By.TAG_NAME, "output").text == "150%")
+    driver.execute_script("arguments[0].click()", viewer.find_element(By.XPATH, ".//button[.='Close photo']"))
+    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
+    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("after")
+    upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
+    driver.execute_script("arguments[0].style.display='block'", upload)
+    upload.send_keys(str(fixture.resolve()))
+    save = gallery.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Site gallery (2)" in gallery.text)
+    compare = gallery.find_element(By.TAG_NAME, "details")
+    driver.execute_script("arguments[0].open=true", compare)
+    choices = compare.find_elements(By.TAG_NAME, "select")
+    Select(choices[0]).select_by_index(1)
+    wait.until(lambda browser: len(Select(choices[1]).options) == 2)
+    Select(choices[1]).select_by_index(1)
+    wait.until(lambda browser: len(compare.find_elements(By.CSS_SELECTOR, 'img[alt="Before work"], img[alt="After work"]')) == 2)
+    driver.save_screenshot(str(ARTIFACTS / "worker-before-after.png"))
+    article = gallery.find_element(By.TAG_NAME, "article")
+    driver.execute_script("arguments[0].click()", article.find_element(By.XPATH, ".//button[.='Annotate photo']"))
+    markup = wait.until(lambda browser: article.find_element(By.CSS_SELECTOR, '[aria-label="Photo markup"]'))
+    canvas = markup.find_element(By.TAG_NAME, "canvas")
+    wait.until(lambda browser: browser.execute_script("return arguments[0].width === 1", canvas))
+    # Use synthetic pointer events for the drawing path; physical touch is separately required.
+    driver.execute_script("""
+      const c=arguments[0], r=c.getBoundingClientRect();
+      c.setPointerCapture=()=>{};
+      for (const [kind,x,y] of [['pointerdown',.2,.2],['pointermove',.8,.8],['pointerup',.8,.8]]) {
+        c.dispatchEvent(new PointerEvent(kind,{bubbles:true,pointerId:1,pointerType:'touch',clientX:r.left+r.width*x,clientY:r.top+r.height*y}));
+      }
+    """,canvas)
+    wait.until(lambda browser: "1 annotation" in markup.text)
+    save_mark = markup.find_element(By.XPATH, ".//button[.='Save annotated copy']")
+    driver.execute_script("arguments[0].click()",save_mark)
+    wait.until(lambda browser: "Annotated copy saved locally" in gallery.text)
+    driver.refresh()
+    settled()
+    gallery = open_tool("Work Camera", gallery_selector)
+    wait.until(lambda browser: gallery.find_elements(By.CSS_SELECTOR, 'img[alt="Annotated copy"]'))
+    assert gallery.find_elements(By.XPATH, ".//button[.='Download original']")
+    assert gallery.find_elements(By.XPATH, ".//button[.='Download annotated copy']")
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
+
+    safety_selector = '[aria-label="Site Safety draft register"]'
+    safety = open_tool("Site Safety", safety_selector)
+    fields = safety.find_elements(By.CSS_SELECTOR, "input")
+    fields[0].send_keys("QA Site A")
+    fields[1].send_keys("QA inspection")
+    safety.find_elements(By.CSS_SELECTOR, "textarea")[0].send_keys("QA observation")
+    safety.find_elements(By.CSS_SELECTOR, "textarea")[1].send_keys("QA replace bracket")
+    safety.find_elements(By.CSS_SELECTOR, "input")[2].send_keys("Supervisor")
+    # Set a deterministic past date through the native input setter, triggering React's change.
+    due = safety.find_element(By.CSS_SELECTOR, 'input[type="date"]')
+    driver.execute_script("""
+      const input=arguments[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2020-01-01');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    """,due)
+    save = safety.find_element(By.CSS_SELECTOR, ".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()", save)
+    wait.until(lambda browser: "Draft saved locally" in safety.text)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    wait.until(lambda browser: "QA inspection" in safety.text)
+    assert "DRAFT" in safety.text
+    assert "Overdue: 1" in safety.text
+    draft = safety.find_element(By.TAG_NAME, "article")
+    driver.execute_script("arguments[0].click()",draft.find_element(By.XPATH,".//button[.='Edit draft']"))
+    progress = safety.find_element(By.CSS_SELECTOR,"fieldset select")
+    Select(progress).select_by_value("reported-done")
+    save = safety.find_element(By.CSS_SELECTOR,".camera-save")
+    driver.execute_script("arguments[0].click()",save)
+    wait.until(lambda browser: "Describe what was done" in safety.text)
+    safety.find_element(By.CSS_SELECTOR,"fieldset textarea").send_keys("QA replacement recorded")
+    driver.execute_script("arguments[0].click()",save)
+    wait.until(lambda browser: "Reported done (unverified): 1" in safety.text)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    wait.until(lambda browser: "QA replacement recorded" in safety.text)
+    assert "DRAFT" in safety.text and "Reported done — not verified" in safety.text
+    safety.find_elements(By.CSS_SELECTOR,"input")[0].send_keys("QA Site A")
+    safety.find_elements(By.CSS_SELECTOR,"input")[1].send_keys("QA checklist")
+    builder = safety.find_element(By.CSS_SELECTOR,'[aria-label="Inspection checklist builder"]')
+    driver.execute_script("arguments[0].click()",builder.find_element(By.TAG_NAME,"button"))
+    wait.until(lambda browser: len(builder.find_elements(By.TAG_NAME,"select")) == 6)
+    Select(builder.find_elements(By.TAG_NAME,"select")[0]).select_by_value("doors")
+    Select(builder.find_elements(By.TAG_NAME,"select")[1]).select_by_value("issue")
+    append = builder.find_element(By.XPATH,".//button[.='Append checklist to draft notes']")
+    driver.execute_script("arguments[0].click()",append)
+    wait.until(lambda browser: "Describe each issue" in builder.text)
+    builder.find_elements(By.TAG_NAME,"textarea")[0].send_keys("QA frame damage")
+    driver.execute_script("arguments[0].click()",append)
+    wait.until(lambda browser: "QA frame damage" in safety.find_elements(By.TAG_NAME,"textarea")[0].get_attribute("value"))
+    save = safety.find_element(By.CSS_SELECTOR,".camera-save")
+    wait.until(lambda browser: save.is_enabled())
+    driver.execute_script("arguments[0].click()",save)
+    wait.until(lambda browser: "QA checklist" in safety.text)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    wait.until(lambda browser: "QA frame damage" in safety.text)
+    assert "INSPECTION CHECKLIST" in safety.text and "Not checked" in safety.text
+    cert_summary = safety.find_element(By.XPATH, ".//summary[.='Certificate register (draft metadata)']")
+    driver.execute_script("arguments[0].click()", cert_summary)
+    cert = wait.until(lambda browser: safety.find_element(By.CSS_SELECTOR, '[aria-label="Certificate draft register"]'))
+    cert.find_elements(By.TAG_NAME,"input")[0].send_keys("QA Site A")
+    cert.find_elements(By.TAG_NAME,"input")[1].send_keys("QA certificate")
+    cert.find_elements(By.TAG_NAME,"input")[2].send_keys("QA-CERT-001")
+    expiry = cert.find_elements(By.CSS_SELECTOR,'input[type="date"]')[1]
+    driver.execute_script("""
+      const input=arguments[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2020-01-01');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    """,expiry)
+    save_cert = cert.find_element(By.XPATH,".//button[.='Save certificate draft']")
+    wait.until(lambda browser: save_cert.is_enabled())
+    driver.set_network_conditions(offline=True, latency=0, download_throughput=0, upload_throughput=0)
+    driver.execute_script("arguments[0].click()",save_cert)
+    wait.until(lambda browser: "Certificate draft saved locally" in cert.text)
+    assert "Past expiry: 1" in cert.text and "DRAFT — UNVERIFIED" in cert.text
+    driver.set_network_conditions(offline=False, latency=0, download_throughput=-1, upload_throughput=-1)
+    driver.refresh()
+    settled()
+    safety = open_tool("Site Safety", safety_selector)
+    driver.execute_script("arguments[0].click()",safety.find_element(By.XPATH,".//summary[.='Certificate register (draft metadata)']"))
+    cert = wait.until(lambda browser: safety.find_element(By.CSS_SELECTOR,'[aria-label="Certificate draft register"]'))
+    wait.until(lambda browser: "QA-CERT-001" in cert.text)
+    assert "Past recorded expiry" in cert.text and "DRAFT — UNVERIFIED" in cert.text
+    Select(cert.find_elements(By.TAG_NAME,"select")[-1]).select_by_value("due-soon")
+    wait.until(lambda browser: not cert.find_elements(By.TAG_NAME,"article"))
+    Select(cert.find_elements(By.TAG_NAME,"select")[-1]).select_by_value("expired")
+    wait.until(lambda browser: cert.find_elements(By.TAG_NAME,"article"))
+    driver.save_screenshot(str(ARTIFACTS/"worker-certificate-drafts.png"))
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Safety"]').click()
+
+    diary_selector = '[aria-label="Site diary draft register"]'
+    diary = open_tool("Site Diary", diary_selector)
+    fields = diary.find_elements(By.TAG_NAME,"input")
+    fields[0].send_keys("QA Site A")
+    fields[1].send_keys("Door D-017")
+    fields[3].send_keys("25")
+    diary.find_elements(By.TAG_NAME,"textarea")[0].send_keys("QA fitted frame")
+    diary.find_elements(By.TAG_NAME,"textarea")[1].send_keys("QA materials")
+    save_diary = diary.find_element(By.CSS_SELECTOR,".camera-save")
+    driver.execute_script("arguments[0].click()",save_diary)
+    wait.until(lambda browser: "between 0 and 24" in diary.text)
+    fields[3].clear()
+    fields[3].send_keys("7.5")
+    driver.set_network_conditions(offline=True, latency=0, download_throughput=0, upload_throughput=0)
+    driver.execute_script("arguments[0].click()",save_diary)
+    wait.until(lambda browser: "Site diary draft saved locally" in diary.text)
+    assert "QA fitted frame" in diary.text and "DRAFT" in diary.text
+    driver.set_network_conditions(offline=False, latency=0, download_throughput=-1, upload_throughput=-1)
+    driver.refresh()
+    settled()
+    diary = open_tool("Site Diary", diary_selector)
+    wait.until(lambda browser: "QA fitted frame" in diary.text)
+    assert "QA materials" in diary.text and "7.5" in diary.text
+    driver.execute_script("arguments[0].click()",diary.find_element(By.XPATH,".//button[.='Edit diary draft']"))
+    note = diary.find_elements(By.TAG_NAME,"textarea")[0]
+    note.clear()
+    note.send_keys("QA fitted frame and handle")
+    driver.execute_script("arguments[0].click()",diary.find_element(By.CSS_SELECTOR,".camera-save"))
+    wait.until(lambda browser: "QA fitted frame and handle" in diary.find_element(By.TAG_NAME,"article").text)
+    assert len(diary.find_elements(By.TAG_NAME,"article")) == 1
+    driver.save_screenshot(str(ARTIFACTS/"worker-site-diary.png"))
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Site Diary"]').click()
 
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[4].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".settings-version"))

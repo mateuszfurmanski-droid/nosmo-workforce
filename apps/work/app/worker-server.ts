@@ -1,6 +1,8 @@
 import { neon } from "@neondatabase/serverless";
+import { parseAvailabilityDate } from "./availability-date.ts";
+import { parseWorkerInviteToken } from "./worker-invite.ts";
 
-type Sql = ReturnType<typeof neon>;
+type Sql = ReturnType<typeof neon<false, false>>;
 type JsonRecord = Record<string, unknown>;
 
 type RequestIdentity = {
@@ -110,11 +112,6 @@ function availabilityLabel(status: AvailabilityStatus, availableFrom: string | n
   if (status === "available") return "Available";
   if (status === "busy") return "Busy";
   return availableFrom ? `Ready on ${availableFrom}` : "Ready on date";
-}
-
-function safeDate(value: unknown): string | null {
-  const date = clean(value, 10);
-  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
 }
 
 function parseStatus(value: unknown): AvailabilityStatus {
@@ -273,14 +270,14 @@ async function getStatus(request: Request): Promise<Response> {
 }
 
 async function updateStatus(request: Request): Promise<Response> {
-  const sql = getSql();
   const identity = requireIdentity(request);
   const body = asRecord(await request.json().catch(() => null));
   const status = parseStatus(body.status);
-  const availableFrom = status === "ready_on_date" ? safeDate(body.availableFrom) : null;
+  const availableFrom = status === "ready_on_date" ? parseAvailabilityDate(body.availableFrom) : null;
   if (status === "ready_on_date" && !availableFrom) {
     throw new WorkerHttpError(400, "NEXUS_AVAILABILITY_DATE_REQUIRED");
   }
+  const sql = getSql();
   const worker = await ensureWorker(sql, identity, body);
   const existingRows = await sql`
     SELECT record_json AS "record"
@@ -407,8 +404,10 @@ async function inviteFromToken(sql: Sql, token: string) {
 
 async function previewConnection(request: Request): Promise<Response> {
   requireIdentity(request);
-  const url = new URL(request.url);
-  const token = clean(url.searchParams.get("token"), 300);
+  const input = request.method === "POST"
+    ? asRecord(await request.json().catch(() => null)).token
+    : new URL(request.url).searchParams.get("token");
+  const token = parseWorkerInviteToken(input);
   if (!token) throw new WorkerHttpError(400, "NEXUS_INVITE_TOKEN_REQUIRED");
   const invite = await inviteFromToken(getSql(), token);
   return json({
@@ -422,11 +421,14 @@ async function previewConnection(request: Request): Promise<Response> {
 }
 
 async function acceptConnection(request: Request): Promise<Response> {
-  const sql = getSql();
   const identity = requireIdentity(request);
   const body = asRecord(await request.json().catch(() => null));
-  const token = clean(body.token, 300);
+  const token = parseWorkerInviteToken(body.token);
   if (!token) throw new WorkerHttpError(400, "NEXUS_INVITE_TOKEN_REQUIRED");
+  if (body.approveRecruiterSafeAccess !== true) {
+    throw new WorkerHttpError(400, "NEXUS_INVITE_CONSENT_REQUIRED");
+  }
+  const sql = getSql();
   const invite = await inviteFromToken(sql, token);
   const worker = await ensureWorker(sql, identity, body);
   const grantRecord = JSON.stringify({
@@ -445,7 +447,15 @@ async function acceptConnection(request: Request): Promise<Response> {
         claimed_at = now(),
         claimed_person_id = ${worker.personId}
       WHERE invite_id = ${invite.inviteId}
+        AND agency_id = ${invite.agencyId}
+        AND token_digest = ${invite.tokenDigest}
         AND status = 'ACTIVE'
+        AND claimed_person_id IS NULL
+        AND expires_at > clock_timestamp()
+        AND EXISTS (
+          SELECT 1 FROM nexus_person_agencies AS agency
+          WHERE agency.agency_id = ${invite.agencyId} AND agency.status = 'ACTIVE'
+        )
       RETURNING invite_id
     )
     INSERT INTO nexus_person_agency_access_grants (
@@ -480,6 +490,39 @@ async function acceptConnection(request: Request): Promise<Response> {
   });
 }
 
+async function revokeConnection(request: Request): Promise<Response> {
+  const identity = requireIdentity(request);
+  // Do not permit origin-less credentialed consent mutations.
+  if (!request.headers.get("origin")) throw new WorkerHttpError(403, "NEXUS_ORIGIN_DENIED");
+  const body = asRecord(await request.json().catch(() => null));
+  const agencyId = body.agencyId;
+  if (typeof agencyId !== "string" || !agencyId || agencyId.length > 255 ||
+      agencyId !== agencyId.trim() || /[\x00-\x1f\x7f]/.test(agencyId)) {
+    throw new WorkerHttpError(400, "NEXUS_AGENCY_ID_INVALID");
+  }
+  const sql = getSql();
+  const worker = await findPersonId(sql, identity);
+  if (!worker.personId) throw new WorkerHttpError(404, "NEXUS_WORKER_NOT_FOUND");
+
+  // Derive personId exclusively from the current authenticated identity.
+  // Only this worker's recruiter-safe grant for the selected agency can change.
+  // A retry after successful revocation is safe; no other scope is touched.
+  const revoked = await sql`
+    UPDATE nexus_person_agency_access_grants
+    SET status = 'REVOKED', revoked_at = now(), updated_at = now()
+    WHERE person_id = ${worker.personId}
+      AND agency_id = ${agencyId}
+      AND scope = 'RECRUITER_SAFE'
+      AND status = 'ACTIVE'
+    RETURNING agency_id
+  `;
+  return json({
+    schema: "nosmo-worker-connection-revoked/v1",
+    agencyId,
+    revoked: revoked.length > 0,
+  });
+}
+
 function assertSameOrigin(request: Request) {
   if (request.method === "GET" || request.method === "HEAD") return;
   const origin = request.headers.get("origin");
@@ -505,11 +548,16 @@ export async function handleWorkerRequest(
     const route = path.join("/");
     if (method === "GET" && route === "status") return await getStatus(request);
     if (method === "PATCH" && route === "status") return await updateStatus(request);
-    if (method === "GET" && route === "connection") {
+    // Cached clients still use GET; current clients pass credentials in the body.
+    if ((method === "GET" && route === "connection") ||
+        (method === "POST" && route === "connection/preview")) {
       return await previewConnection(request);
     }
     if (method === "POST" && route === "connection") {
       return await acceptConnection(request);
+    }
+    if (method === "POST" && route === "connection/revoke") {
+      return await revokeConnection(request);
     }
     return json({ error: "NEXUS_WORKER_ROUTE_NOT_FOUND" }, 404);
   } catch (error) {

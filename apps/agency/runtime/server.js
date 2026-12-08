@@ -5,15 +5,19 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import cookieParser from "cookie-parser";
 import pg from "pg";
+import { agencyDatabaseOptions } from "./database-options.js";
+import { isCalendarDate } from "./calendar-date.js";
+import { activeRecruiterGrant, visibleApplication, visiblePlacement } from "./pipeline-access.js";
 import * as oidc from "openid-client";
 
 const {Pool}=pg;
 const __dirname=path.dirname(fileURLToPath(import.meta.url));
 const app=express();
-const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.NODE_ENV==="production"?{rejectUnauthorized:false}:undefined});
+const pool=new Pool(agencyDatabaseOptions());
 const SESSION_COOKIE="sid";
 const SESSION_TTL_MS=7*24*60*60*1000;
 const OIDC_COOKIE_TTL_MS=10*60*1000;
+const AUTH_COOKIE_OPTIONS={httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/"};
 const ISSUER_URL=process.env.ISSUER_URL||"https://replit.com/oidc";
 const OIDC_CLIENT_ID=process.env.OIDC_CLIENT_ID||process.env.REPL_ID||"";
 const REQUEST_STATUSES=new Set(["DRAFT","OPEN","PAUSED","FILLED","CANCELLED"]);
@@ -26,6 +30,10 @@ app.set("trust proxy",1);
 app.use(cookieParser());
 app.use(express.json({limit:"1mb"}));
 app.use(express.urlencoded({extended:false,limit:"256kb"}));
+app.use(["/api/agency", "/api/person-card/agency", "/api/auth/user", "/api/login", "/api/callback", "/api/logout", "/api/pilot"], (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 function clean(value,max=180){
   if(typeof value!=="string") return undefined;
@@ -50,7 +58,7 @@ function getOrigin(req){
   return `${proto}://${host}`;
 }
 function safeReturnTo(value){return typeof value==="string"&&value.startsWith("/")&&!value.startsWith("//")?value:"/"}
-function setCookie(res,name,value,maxAge){res.cookie(name,value,{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/",maxAge})}
+function setCookie(res,name,value,maxAge){res.cookie(name,value,{...AUTH_COOKIE_OPTIONS,maxAge})}
 function sameOrigin(req){
   const expected=getOrigin(req);
   const source=req.headers.origin||req.headers.referer;
@@ -85,16 +93,16 @@ async function authMiddleware(req,res,next){
   const sid=sessionId(req);
   if(!sid){next();return}
   let session=await getSession(sid);
-  if(!session?.user?.id){res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+  if(!session?.user?.id){res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
   const now=Math.floor(Date.now()/1000);
   if(session.expires_at&&now>session.expires_at){
-    if(!session.refresh_token){await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+    if(!session.refresh_token){await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
     try{
       const config=await getOidc();
       const tokens=await oidc.refreshTokenGrant(config,session.refresh_token);
       session={...session,access_token:tokens.access_token,refresh_token:tokens.refresh_token||session.refresh_token,expires_at:tokens.expiresIn()?now+tokens.expiresIn():session.expires_at};
       await updateSession(sid,session);
-    }catch{await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});next();return}
+    }catch{await deleteSession(sid);res.clearCookie(SESSION_COOKIE,AUTH_COOKIE_OPTIONS);next();return}
   }
   req.user=session.user;
   next();
@@ -125,30 +133,92 @@ app.get("/api/login",async(req,res)=>{
     res.redirect(redirectTo.href);
   }catch(error){console.error("Agency login init failed",error);res.status(503).send("NOSMO Agency sign-in is not configured.")}
 });
+function authPage(res, status, content) {
+  res.status(status).type("html").send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOSMO Agency sign-in</title>
+</head>
+<body>
+  <main>${content}</main>
+</body>
+</html>`);
+}
+app.get("/api/pilot", (req, res) => {
+  if (req.isAuthenticated()) {
+    authPage(res, 200, `
+      <h1>NOSMO Agency pilot</h1>
+      <p><a href="/">Open Agency workspace</a></p>
+      <form action="/api/pilot/sign-out" method="post"><button>Sign out</button></form>
+    `);
+    return;
+  }
+  authPage(res, 200, `
+    <h1>NOSMO Agency pilot</h1>
+    <p><a href="/api/login?returnTo=%2Fapi%2Fpilot">Sign in to Agency</a></p>
+  `);
+});
+
+function signInFailed(res, returnTo) {
+  const retry = returnTo === "/api/pilot" ? "/api/login?returnTo=%2Fapi%2Fpilot" : "/api/login";
+  authPage(res, 401, `
+    <h1>We couldn't complete sign-in</h1>
+    <p>Your sign-in attempt may have expired. Start again in this browser.</p>
+    <p><a href="${retry}">Try signing in again</a></p>
+  `);
+}
+
 app.get("/api/callback",async(req,res)=>{
+  for (const name of ["agency_code_verifier", "agency_nonce", "agency_state", "agency_return_to"]) {
+    res.clearCookie(name, AUTH_COOKIE_OPTIONS);
+  }
   const verifier=req.cookies?.agency_code_verifier,nonce=req.cookies?.agency_nonce,expectedState=req.cookies?.agency_state;
-  if(!verifier||!expectedState){res.redirect("/api/login");return}
+  const returnTo=safeReturnTo(req.cookies?.agency_return_to);
+  if(!verifier||!nonce||!expectedState){signInFailed(res,returnTo);return}
   try{
     const config=await getOidc();
     const callbackUrl=`${getOrigin(req)}/api/callback`;
     const currentUrl=new URL(callbackUrl);Object.entries(req.query).forEach(([k,v])=>{if(typeof v==="string")currentUrl.searchParams.set(k,v)});
-    const tokens=await oidc.authorizationCodeGrant(config,currentUrl,{pkceCodeVerifier:verifier,expectedNonce:nonce||undefined,expectedState,idTokenExpected:true});
+    const tokens=await oidc.authorizationCodeGrant(config,currentUrl,{pkceCodeVerifier:verifier,expectedNonce:nonce,expectedState,idTokenExpected:true});
     const claims=tokens.claims();if(!claims)throw new Error("OIDC_NO_CLAIMS");
     const user=await upsertUser(claims);
     const now=Math.floor(Date.now()/1000);
     const sid=await createSession({user,access_token:tokens.access_token,refresh_token:tokens.refresh_token,expires_at:tokens.expiresIn()?now+tokens.expiresIn():claims.exp});
     setCookie(res,SESSION_COOKIE,sid,SESSION_TTL_MS);
-    const returnTo=safeReturnTo(req.cookies?.agency_return_to);
-    for(const name of ["agency_code_verifier","agency_nonce","agency_state","agency_return_to"])res.clearCookie(name,{path:"/"});
+    if(returnTo==="/api/pilot"){res.set("Clear-Site-Data", '"storage"')}
     res.redirect(returnTo);
-  }catch(error){console.error("Agency callback failed",error);res.status(401).send("NOSMO Agency sign-in failed. Please return and try again.")}
+  }catch(error){console.error("Agency callback failed",error);signInFailed(res,returnTo)}
 });
-app.post("/api/logout",async(req,res)=>{
-  if(!sameOrigin(req)){res.status(403).json({error:"FORBIDDEN"});return}
-  const sid=sessionId(req);await deleteSession(sid);res.clearCookie(SESSION_COOKIE,{path:"/"});
-  try{const config=await getOidc();const redirect=oidc.buildEndSessionUrl(config,{client_id:OIDC_CLIENT_ID,post_logout_redirect_uri:getOrigin(req)});res.json({redirectUrl:redirect.href})}
-  catch{res.json({redirectUrl:"/"})}
-});
+function signOut(returnTo, browser) {
+  return async (req, res) => {
+    if (!sameOrigin(req)) {
+      res.status(403).json({ error: "FORBIDDEN" });
+      return;
+    }
+    await deleteSession(sessionId(req));
+    res.clearCookie(SESSION_COOKIE, AUTH_COOKIE_OPTIONS);
+    let redirectUrl = returnTo;
+    try {
+      const config = await getOidc();
+      redirectUrl = oidc.buildEndSessionUrl(config, {
+        client_id: OIDC_CLIENT_ID,
+        post_logout_redirect_uri: browser ? new URL(returnTo, getOrigin(req)).href : getOrigin(req),
+      }).href;
+    } catch {
+      // The local session has ended even if the provider has no logout endpoint.
+    }
+    if (browser) {
+      res.set("Clear-Site-Data", '"storage"');
+      res.redirect(303, redirectUrl);
+    } else {
+      res.json({ redirectUrl });
+    }
+  };
+}
+app.post("/api/logout", signOut("/", false));
+app.post("/api/pilot/sign-out", signOut("/api/pilot", true));
 
 async function agencyContext(userId){
   const result=await query(`select a.agency_id as "agencyId",a.name,a.website,a.registration_number as "registrationNumber",a.location,a.description,a.verification_status as "verificationStatus",m.role
@@ -242,7 +312,7 @@ app.post("/api/person-card/agency/candidates/:personId/actions",async(req,res)=>
 });
 app.get("/api/person-card/agency/activity",async(req,res)=>{
   const agency=await requireAgency(req,res);if(!agency)return;const limit=Math.min(100,safeInt(req.query.limit,50,100));
-  const result=await query(`select a.action_id as "actionId",a.person_id as "personId",p.display_name as "displayName",a.action_type as "actionType",a.record_json as details,a.created_at as "createdAt" from nexus_person_agency_actions a join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 order by a.created_at desc limit $2`,[agency.agencyId,limit]);res.json({schema:"nexus-person-agency-activity/v1",agency:{agencyId:agency.agencyId,name:agency.name},activity:result.rows});
+  const result=await query(`select a.action_id as "actionId",a.person_id as "personId",p.display_name as "displayName",a.action_type as "actionType",a.record_json as details,a.created_at as "createdAt" from nexus_person_agency_actions a join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and ${activeRecruiterGrant("a.agency_id", "a.person_id")} order by a.created_at desc limit $2`,[agency.agencyId,limit]);res.json({schema:"nexus-person-agency-activity/v1",agency:{agencyId:agency.agencyId,name:agency.name},activity:result.rows});
 });
 
 app.get("/api/person-card/agency/v1/dashboard",async(req,res)=>{
@@ -251,10 +321,10 @@ app.get("/api/person-card/agency/v1/dashboard",async(req,res)=>{
     (select count(*)::int from nexus_person_agency_roster_workers where agency_id=$1 and status='ACTIVE') as "rosterWorkers",
     (select count(*)::int from nexus_person_agency_access_grants where agency_id=$1 and status='ACTIVE' and scope='RECRUITER_SAFE') as "consentedWorkers",
     (select count(*)::int from nexus_person_agency_requests where agency_id=$1 and status='OPEN') as "openRequests",
-    (select count(*)::int from nexus_person_agency_applications where agency_id=$1 and stage not in ('PLACED','REJECTED','WITHDRAWN')) as "candidatesInPipeline",
-    (select count(*)::int from nexus_person_agency_applications where agency_id=$1 and readiness_status in ('CHECK','BLOCKED')) as "readinessAttention",
-    (select count(*)::int from nexus_person_agency_placements where agency_id=$1 and status in ('PLACED','STARTED')) as "livePlacements"`,[agency.agencyId]);
-  const pipeline=await query("select stage,count(*)::int as count from nexus_person_agency_applications where agency_id=$1 group by stage order by stage",[agency.agencyId]);
+    (select count(*)::int from nexus_person_agency_applications a where a.agency_id=$1 and ${visibleApplication} and a.stage not in ('PLACED','REJECTED','WITHDRAWN')) as "candidatesInPipeline",
+    (select count(*)::int from nexus_person_agency_applications a where a.agency_id=$1 and ${visibleApplication} and a.readiness_status in ('CHECK','BLOCKED')) as "readinessAttention",
+    (select count(*)::int from nexus_person_agency_placements p where p.agency_id=$1 and ${visiblePlacement} and p.status in ('PLACED','STARTED')) as "livePlacements"`,[agency.agencyId]);
+  const pipeline=await query(`select a.stage,count(*)::int as count from nexus_person_agency_applications a where a.agency_id=$1 and ${visibleApplication} group by a.stage order by a.stage`,[agency.agencyId]);
   res.json({schema:"nosmo-agency-dashboard/v1",agency:{agencyId:agency.agencyId,name:agency.name,role:agency.role,verificationStatus:agency.verificationStatus},summary:summary.rows[0]||{},pipeline:pipeline.rows,privacy:{workerOwnedDataRequiresConsent:true,recruiterSafeScope:"RECRUITER_SAFE",importedRosterIsAgencyOwned:true}});
 });
 app.get("/api/person-card/agency/v1/roster",async(req,res)=>{
@@ -296,16 +366,72 @@ app.post("/api/person-card/agency/v1/requests",async(req,res)=>{
 });
 
 function candidateFactsFromRoster(row){const r=record(row.record_json),a=record(r.availability);return {kind:"roster",id:row.roster_worker_id,name:row.display_name,trade:clean(r.trade,160)||"",location:clean(r.location,180)||"",availability:clean(a.status,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(r.skills),licences:array(r.licences),targetRoles:[],experienceYears:null}}
-function candidateFactsFromConnected(row){const p=record(row.personRecord),w=record(row.workRecord),a=record(w.availability),pref=record(w.preferences);return {kind:"person",id:row.personId,name:row.displayName,trade:clean(pref.primaryTrade,160)||clean(p.primaryRole,160)||"",location:array(pref.locations,8).join(" · ")||clean(p.location,180)||"",availability:clean(a.label,60)||clean(a.status,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(w.skills||pref.skills||p.skills),licences:array(w.licences||w.licenses||pref.licences||p.licences),targetRoles:array(pref.targetRoles),experienceYears:Number.isFinite(Number(p.experienceYears))?Number(p.experienceYears):null}}
-function matchFacts(candidate,requestRow){
-  const details=record(requestRow.details),requiredSkills=array(details.requiredSkills),requiredLicences=array(details.requiredLicences),reasons=[],gaps=[];let blocked=false;
-  const roleTerms=[candidate.trade,...candidate.targetRoles].map(norm);const role=norm(requestRow.role);const roleMatch=roleTerms.some((v)=>v&&(v.includes(role)||role.includes(v)));if(roleMatch)reasons.push(`Trade/role aligns with ${requestRow.role}`);else gaps.push(`Role match to ${requestRow.role} is not explicit`);
-  const loc=norm(candidate.location),targetLoc=norm(requestRow.location);if(loc&&targetLoc&&(loc.includes(targetLoc)||targetLoc.includes(loc)))reasons.push(`Location aligns with ${requestRow.location}`);else gaps.push(`Location match to ${requestRow.location} needs review`);
-  const skillSet=candidate.skills.map(norm),licSet=candidate.licences.map(norm);
-  const missingSkills=requiredSkills.filter((need)=>!skillSet.some((have)=>have.includes(norm(need))||norm(need).includes(have)));if(missingSkills.length)gaps.push(`Missing/unconfirmed skills: ${missingSkills.join(", ")}`);else if(requiredSkills.length)reasons.push("Required skills are recorded");
-  const missingLicences=requiredLicences.filter((need)=>!licSet.some((have)=>have.includes(norm(need))||norm(need).includes(have)));if(missingLicences.length){gaps.push(`Missing/unconfirmed licences: ${missingLicences.join(", ")}`);blocked=true}else if(requiredLicences.length)reasons.push("Required licences are recorded");
-  const availability=norm(candidate.availability),start=clean(details.startDate,32);if(availability.includes("available")){reasons.push("Marked available")}else if(availability.includes("ready")){if(!start||!candidate.availableFrom||candidate.availableFrom<=start)reasons.push(`Ready from ${candidate.availableFrom||"recorded date"}`);else{gaps.push(`Ready from ${candidate.availableFrom}, after requested start ${start}`);blocked=true}}else if(availability.includes("busy")||availability.includes("unavailable")){gaps.push(`Availability is ${candidate.availability}`);blocked=true}else gaps.push("Availability needs confirmation");
-  const readiness=blocked?"BLOCKED":roleMatch&&!missingSkills.length&&!missingLicences.length?"READY":"CHECK";const strength=readiness==="READY"?"STRONG":readiness==="CHECK"?"REVIEW":"WEAK";return {readiness,strength,reasons:reasons.slice(0,8),gaps:gaps.slice(0,8)};
+function candidateFactsFromConnected(row){const p=record(row.personRecord),w=record(row.workRecord),a=record(w.availability),pref=record(w.preferences);return {kind:"person",id:row.personId,name:row.displayName,trade:clean(pref.primaryTrade,160)||clean(p.primaryRole,160)||"",location:array(pref.locations,8).join(" · ")||clean(p.location,180)||"",availability:clean(a.status,60)||clean(a.label,60)||"Unknown",availableFrom:clean(a.availableFrom,40)||null,skills:array(w.skills||pref.skills||p.skills),licences:array(w.licences||w.licenses||pref.licences||p.licences),targetRoles:array(pref.targetRoles),experienceYears:Number.isFinite(Number(p.experienceYears))?Number(p.experienceYears):null}}
+function matchFacts(candidate, requestRow) {
+  const details = record(requestRow.details);
+  const requiredSkills = array(details.requiredSkills);
+  const requiredLicences = array(details.requiredLicences);
+  const reasons = [];
+  const gaps = [];
+  let blocked = false;
+
+  const roleTerms = [candidate.trade, ...candidate.targetRoles].map(norm);
+  const role = norm(requestRow.role);
+  if (roleTerms.some((term) => term && (term.includes(role) || role.includes(term)))) {
+    reasons.push(`Trade/role aligns with ${requestRow.role}`);
+  } else {
+    gaps.push(`Role match to ${requestRow.role} is not explicit`);
+  }
+
+  const location = norm(candidate.location);
+  const targetLocation = norm(requestRow.location);
+  if (location && targetLocation && (location.includes(targetLocation) || targetLocation.includes(location))) {
+    reasons.push(`Location aligns with ${requestRow.location}`);
+  } else {
+    gaps.push(`Location match to ${requestRow.location} needs review`);
+  }
+
+  const skills = candidate.skills.map(norm);
+  const licences = candidate.licences.map(norm);
+  const missingSkills = requiredSkills.filter((need) => !skills.some((have) => have.includes(norm(need)) || norm(need).includes(have)));
+  if (missingSkills.length) {
+    gaps.push(`Missing/unconfirmed skills: ${missingSkills.join(", ")}`);
+  } else if (requiredSkills.length) {
+    reasons.push("Required skills are recorded");
+  }
+  const missingLicences = requiredLicences.filter((need) => !licences.some((have) => have.includes(norm(need)) || norm(need).includes(have)));
+  if (missingLicences.length) {
+    gaps.push(`Missing/unconfirmed licences: ${missingLicences.join(", ")}`);
+    blocked = true;
+  } else if (requiredLicences.length) {
+    reasons.push("Required licences are recorded");
+  }
+
+  const availability = norm(candidate.availability);
+  if (availability === "available" || availability === "available now") {
+    reasons.push("Marked available");
+  } else if (["busy", "unavailable", "not available"].includes(availability)) {
+    gaps.push(`Availability is ${candidate.availability}`);
+    blocked = true;
+  } else if (["ready on date", "ready from date", "from date"].includes(availability) ||
+             /^ready (?:from|on) \d{4} \d{2} \d{2}$/.test(availability)) {
+    if (!isCalendarDate(candidate.availableFrom)) {
+      gaps.push("Availability date needs confirmation");
+    } else if (!isCalendarDate(details.startDate)) {
+      gaps.push("Requested start date needs confirmation");
+    } else if (candidate.availableFrom > details.startDate) {
+      gaps.push(`Ready from ${candidate.availableFrom}, after requested start ${details.startDate}`);
+      blocked = true;
+    } else {
+      reasons.push(`Ready from ${candidate.availableFrom}`);
+    }
+  } else {
+    gaps.push("Availability needs confirmation");
+  }
+
+  const readiness = blocked ? "BLOCKED" : gaps.length ? "CHECK" : "READY";
+  const strength = readiness === "READY" ? "STRONG" : readiness === "CHECK" ? "REVIEW" : "WEAK";
+  return { readiness, strength, reasons: reasons.slice(0, 8), gaps: gaps.slice(0, 8) };
 }
 app.post("/api/person-card/agency/v1/requests/:requestId/match",async(req,res)=>{
   const agency=await requireAgency(req,res);if(!agency)return;const requestId=clean(req.params.requestId,180);const requestResult=await query(`select request_id as "requestId",role,client_name as "clientName",location,status,headcount,record_json as details from nexus_person_agency_requests where agency_id=$1 and request_id=$2 limit 1`,[agency.agencyId,requestId]);const requestRow=requestResult.rows[0];if(!requestRow){res.status(404).json({error:"NEXUS_AGENCY_REQUEST_NOT_FOUND"});return}
@@ -314,14 +440,14 @@ app.post("/api/person-card/agency/v1/requests/:requestId/match",async(req,res)=>
 });
 app.get("/api/person-card/agency/v1/requests/:requestId/applications",async(req,res)=>{
   const agency=await requireAgency(req,res);if(!agency)return;const requestId=clean(req.params.requestId,180);const exists=await query("select 1 from nexus_person_agency_requests where agency_id=$1 and request_id=$2",[agency.agencyId,requestId]);if(!exists.rows.length){res.status(404).json({error:"NEXUS_AGENCY_REQUEST_NOT_FOUND"});return}
-  const result=await query(`select a.application_id as "applicationId",a.person_id as "personId",a.roster_worker_id as "rosterWorkerId",coalesce(r.display_name,p.display_name,'Candidate') as "displayName",a.stage,a.readiness_status as "readinessStatus",a.next_action as "nextAction",a.last_contact_at as "lastContactAt",a.record_json->'match'->>'strength' as "matchStrength",a.record_json->'match'->'reasons' as "matchReasons",a.record_json->'match'->'gaps' as "matchGaps",a.updated_at as "updatedAt" from nexus_person_agency_applications a left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and a.request_id=$2 order by case a.readiness_status when 'READY' then 1 when 'CHECK' then 2 else 3 end,a.updated_at desc`,[agency.agencyId,requestId]);res.json({schema:"nosmo-agency-application-list/v1",requestId,applications:result.rows,explainableMatching:true});
+  const result=await query(`select a.application_id as "applicationId",a.person_id as "personId",a.roster_worker_id as "rosterWorkerId",coalesce(r.display_name,p.display_name,'Candidate') as "displayName",a.stage,a.readiness_status as "readinessStatus",a.next_action as "nextAction",a.last_contact_at as "lastContactAt",a.record_json->'match'->>'strength' as "matchStrength",a.record_json->'match'->'reasons' as "matchReasons",a.record_json->'match'->'gaps' as "matchGaps",a.updated_at as "updatedAt" from nexus_person_agency_applications a left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and a.request_id=$2 and ${visibleApplication} order by case a.readiness_status when 'READY' then 1 when 'CHECK' then 2 else 3 end,a.updated_at desc`,[agency.agencyId,requestId]);res.json({schema:"nosmo-agency-application-list/v1",requestId,applications:result.rows,explainableMatching:true});
 });
 app.patch("/api/person-card/agency/v1/applications/:applicationId",async(req,res)=>{
   const agency=await requireAgency(req,res);if(!agency)return;const applicationId=clean(req.params.applicationId,180),stage=clean(req.body?.stage,32)?.toUpperCase(),readiness=clean(req.body?.readinessStatus,24)?.toUpperCase(),nextAction=clean(req.body?.nextAction,400);if(!applicationId||(stage&&!APPLICATION_STAGES.has(stage))||(readiness&&!READINESS_STATUSES.has(readiness))){res.status(400).json({error:"NEXUS_AGENCY_APPLICATION_INVALID"});return}
-  const current=(await query(`select request_id as "requestId",stage,readiness_status as "readinessStatus" from nexus_person_agency_applications where agency_id=$1 and application_id=$2 limit 1`,[agency.agencyId,applicationId])).rows[0];if(!current){res.status(404).json({error:"NEXUS_AGENCY_APPLICATION_NOT_FOUND"});return}const nextStage=stage||current.stage,nextReadiness=readiness||current.readinessStatus;await query("update nexus_person_agency_applications set stage=$3,readiness_status=$4,next_action=$5,updated_at=now() where agency_id=$1 and application_id=$2",[agency.agencyId,applicationId,nextStage,nextReadiness,nextAction||null]);await query("insert into nexus_person_agency_pipeline_events (event_id,agency_id,request_id,application_id,actor_user_id,event_type,record_json,created_at) values ($1,$2,$3,$4,$5,'APPLICATION_UPDATED',$6::jsonb,now())",[uuid("pipeline-event"),agency.agencyId,current.requestId,applicationId,req.user.id,JSON.stringify({fromStage:current.stage,toStage:nextStage,fromReadiness:current.readinessStatus,toReadiness:nextReadiness,nextAction:nextAction||null})]);res.json({schema:"nosmo-agency-application-updated/v1",applicationId,stage:nextStage,readinessStatus:nextReadiness,nextAction:nextAction||null});
+  const current=(await query(`select request_id as "requestId",stage,readiness_status as "readinessStatus" from nexus_person_agency_applications a where a.agency_id=$1 and a.application_id=$2 and ${visibleApplication} limit 1`,[agency.agencyId,applicationId])).rows[0];if(!current){res.status(404).json({error:"NEXUS_AGENCY_APPLICATION_NOT_FOUND"});return}const nextStage=stage||current.stage,nextReadiness=readiness||current.readinessStatus;await query("update nexus_person_agency_applications set stage=$3,readiness_status=$4,next_action=$5,updated_at=now() where agency_id=$1 and application_id=$2",[agency.agencyId,applicationId,nextStage,nextReadiness,nextAction||null]);await query("insert into nexus_person_agency_pipeline_events (event_id,agency_id,request_id,application_id,actor_user_id,event_type,record_json,created_at) values ($1,$2,$3,$4,$5,'APPLICATION_UPDATED',$6::jsonb,now())",[uuid("pipeline-event"),agency.agencyId,current.requestId,applicationId,req.user.id,JSON.stringify({fromStage:current.stage,toStage:nextStage,fromReadiness:current.readinessStatus,toReadiness:nextReadiness,nextAction:nextAction||null})]);res.json({schema:"nosmo-agency-application-updated/v1",applicationId,stage:nextStage,readinessStatus:nextReadiness,nextAction:nextAction||null});
 });
 app.post("/api/person-card/agency/v1/placements",async(req,res)=>{
-  const agency=await requireAgency(req,res);if(!agency)return;const applicationId=clean(req.body?.applicationId,180);if(!applicationId){res.status(400).json({error:"NEXUS_AGENCY_PLACEMENT_INVALID"});return}const application=(await query("select request_id as \"requestId\" from nexus_person_agency_applications where agency_id=$1 and application_id=$2 limit 1",[agency.agencyId,applicationId])).rows[0];if(!application){res.status(404).json({error:"NEXUS_AGENCY_APPLICATION_NOT_FOUND"});return}const placementId=uuid("agency-placement"),status=clean(req.body?.status,24)?.toUpperCase()||"PLACED";await query(`insert into nexus_person_agency_placements (placement_id,agency_id,request_id,application_id,status,start_date,end_date,currency,rate_unit,pay_rate_amount,bill_rate_amount,record_json,created_by_user_id,updated_by_user_id,created_at,updated_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$13,now(),now()) on conflict (agency_id,application_id) do update set status=excluded.status,start_date=excluded.start_date,end_date=excluded.end_date,currency=excluded.currency,rate_unit=excluded.rate_unit,pay_rate_amount=excluded.pay_rate_amount,bill_rate_amount=excluded.bill_rate_amount,updated_by_user_id=excluded.updated_by_user_id,updated_at=now()`,[placementId,agency.agencyId,application.requestId,applicationId,status,clean(req.body?.startDate,32)||null,clean(req.body?.endDate,32)||null,clean(req.body?.currency,12)?.toUpperCase()||"GBP",clean(req.body?.rateUnit,24)?.toUpperCase()||null,safeNumber(req.body?.payRateAmount),safeNumber(req.body?.billRateAmount),JSON.stringify({notes:clean(req.body?.notes,600)||null}),req.user.id]);await query("update nexus_person_agency_applications set stage='PLACED',updated_at=now() where agency_id=$1 and application_id=$2",[agency.agencyId,applicationId]);res.status(201).json({schema:"nosmo-agency-placement-created/v1",placement:{placementId,applicationId,requestId:application.requestId,status}});
+  const agency=await requireAgency(req,res);if(!agency)return;const applicationId=clean(req.body?.applicationId,180);if(!applicationId){res.status(400).json({error:"NEXUS_AGENCY_PLACEMENT_INVALID"});return}const application=(await query(`select a.request_id as "requestId" from nexus_person_agency_applications a where a.agency_id=$1 and a.application_id=$2 and ${visibleApplication} limit 1`,[agency.agencyId,applicationId])).rows[0];if(!application){res.status(404).json({error:"NEXUS_AGENCY_APPLICATION_NOT_FOUND"});return}const placementId=uuid("agency-placement"),status=clean(req.body?.status,24)?.toUpperCase()||"PLACED";await query(`insert into nexus_person_agency_placements (placement_id,agency_id,request_id,application_id,status,start_date,end_date,currency,rate_unit,pay_rate_amount,bill_rate_amount,record_json,created_by_user_id,updated_by_user_id,created_at,updated_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$13,now(),now()) on conflict (agency_id,application_id) do update set status=excluded.status,start_date=excluded.start_date,end_date=excluded.end_date,currency=excluded.currency,rate_unit=excluded.rate_unit,pay_rate_amount=excluded.pay_rate_amount,bill_rate_amount=excluded.bill_rate_amount,updated_by_user_id=excluded.updated_by_user_id,updated_at=now()`,[placementId,agency.agencyId,application.requestId,applicationId,status,clean(req.body?.startDate,32)||null,clean(req.body?.endDate,32)||null,clean(req.body?.currency,12)?.toUpperCase()||"GBP",clean(req.body?.rateUnit,24)?.toUpperCase()||null,safeNumber(req.body?.payRateAmount),safeNumber(req.body?.billRateAmount),JSON.stringify({notes:clean(req.body?.notes,600)||null}),req.user.id]);await query("update nexus_person_agency_applications set stage='PLACED',updated_at=now() where agency_id=$1 and application_id=$2",[agency.agencyId,applicationId]);res.status(201).json({schema:"nosmo-agency-placement-created/v1",placement:{placementId,applicationId,requestId:application.requestId,status}});
 });
 
 app.post("/api/person-card/agency/v1/ask-nexus/query",async(req,res)=>{
@@ -329,9 +455,9 @@ app.post("/api/person-card/agency/v1/ask-nexus/query",async(req,res)=>{
   if(q.includes("not connected")||q.includes("worker app")){const r=await query(`select display_name as "displayName",record_json->>'trade' as trade,record_json->>'location' as location,connection_status as "connectionStatus" from nexus_person_agency_roster_workers where agency_id=$1 and status='ACTIVE' and coalesce((record_json->>'workerAppConfirmed')::boolean,false)=false order by display_name limit 100`,[agency.agencyId]);evidence=r.rows;answerType="IMPORTED_NOT_CONNECTED";answer=`${evidence.length} imported worker${evidence.length===1?" is":"s are"} not yet confirmed through Worker App recruiter-safe sharing.`}
   else if(q.includes("cscs")){const r=await query(`select display_name as "displayName",record_json->>'trade' as trade,record_json->>'location' as location,record_json->'licences' as licences from nexus_person_agency_roster_workers x where agency_id=$1 and status='ACTIVE' and exists(select 1 from jsonb_array_elements_text(coalesce(x.record_json->'licences','[]'::jsonb)) i where i ilike 'CSCS%') order by display_name limit 100`,[agency.agencyId]);evidence=r.rows;answerType="CSCS_WORKERS";answer=`${evidence.length} agency roster worker${evidence.length===1?" has":"s have"} a CSCS entry in the current imported data.`}
   else if(q.includes("available")||q.includes("ready for")||q.includes("ready from")){const r=await query(`select display_name as "displayName",record_json->>'trade' as trade,record_json->>'location' as location,record_json->'availability'->>'status' as "availabilityStatus",record_json->'availability'->>'availableFrom' as "availableFrom" from nexus_person_agency_roster_workers where agency_id=$1 and status='ACTIVE' and record_json->'availability'->>'status' in ('Available','Ready on date') order by nullif(record_json->'availability'->>'availableFrom','')::date nulls last,display_name limit 100`,[agency.agencyId]);evidence=r.rows;answerType="AVAILABLE_WORKERS";answer=`${evidence.length} roster worker${evidence.length===1?" is":"s are"} currently marked Available or Ready on date.`}
-  else if(q.includes("strongest")||q.includes("match")){const r=await query(`select coalesce(r.display_name,p.display_name,'Candidate') as "displayName",req.role,req.location,a.stage,a.readiness_status as "readinessStatus",a.record_json->'match'->>'strength' as "matchStrength",a.record_json->'match'->'reasons' as reasons,a.record_json->'match'->'gaps' as gaps from nexus_person_agency_applications a join nexus_person_agency_requests req on req.request_id=a.request_id and req.agency_id=a.agency_id left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 order by case a.readiness_status when 'READY' then 1 when 'CHECK' then 2 else 3 end,a.updated_at desc limit 30`,[agency.agencyId]);evidence=r.rows;answerType="EXPLAINABLE_MATCHES";answer=evidence.length?"Here are the strongest current matches, ordered by readiness. Reasons and gaps are included rather than an unexplained AI percentage.":"There are no candidate matches recorded for this agency yet."}
-  else if(q.includes("follow-up")||q.includes("follow up")||q.includes("waiting for a response")){const r=await query(`select coalesce(r.display_name,p.display_name,'Candidate') as "displayName",req.role,a.stage,a.readiness_status as "readinessStatus",a.next_action as "nextAction",a.last_contact_at as "lastContactAt" from nexus_person_agency_applications a join nexus_person_agency_requests req on req.request_id=a.request_id and req.agency_id=a.agency_id left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and a.stage not in ('PLACED','REJECTED','WITHDRAWN') and a.next_action is not null order by a.updated_at asc limit 100`,[agency.agencyId]);evidence=r.rows;answerType="FOLLOW_UP";answer=`${evidence.length} candidate${evidence.length===1?" needs":"s need"} a recorded follow-up action.`}
-  else if(q.includes("open request")&&q.includes("no ready")){const r=await query(`select req.request_id as "requestId",req.role,req.client_name as "clientName",req.location from nexus_person_agency_requests req where req.agency_id=$1 and req.status='OPEN' and not exists(select 1 from nexus_person_agency_applications a where a.agency_id=req.agency_id and a.request_id=req.request_id and a.readiness_status='READY') order by req.updated_at desc limit 100`,[agency.agencyId]);evidence=r.rows;answerType="OPEN_REQUESTS_WITHOUT_READY";answer=`${evidence.length} open request${evidence.length===1?" has":"s have"} no READY candidate recorded.`}
+  else if(q.includes("strongest")||q.includes("match")){const r=await query(`select coalesce(r.display_name,p.display_name,'Candidate') as "displayName",req.role,req.location,a.stage,a.readiness_status as "readinessStatus",a.record_json->'match'->>'strength' as "matchStrength",a.record_json->'match'->'reasons' as reasons,a.record_json->'match'->'gaps' as gaps from nexus_person_agency_applications a join nexus_person_agency_requests req on req.request_id=a.request_id and req.agency_id=a.agency_id left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and ${visibleApplication} order by case a.readiness_status when 'READY' then 1 when 'CHECK' then 2 else 3 end,a.updated_at desc limit 30`,[agency.agencyId]);evidence=r.rows;answerType="EXPLAINABLE_MATCHES";answer=evidence.length?"Here are the strongest current matches, ordered by readiness. Reasons and gaps are included rather than an unexplained AI percentage.":"There are no candidate matches recorded for this agency yet."}
+  else if(q.includes("follow-up")||q.includes("follow up")||q.includes("waiting for a response")){const r=await query(`select coalesce(r.display_name,p.display_name,'Candidate') as "displayName",req.role,a.stage,a.readiness_status as "readinessStatus",a.next_action as "nextAction",a.last_contact_at as "lastContactAt" from nexus_person_agency_applications a join nexus_person_agency_requests req on req.request_id=a.request_id and req.agency_id=a.agency_id left join nexus_person_agency_roster_workers r on r.roster_worker_id=a.roster_worker_id and r.agency_id=a.agency_id left join nexus_pm_people p on p.person_id=a.person_id where a.agency_id=$1 and ${visibleApplication} and a.stage not in ('PLACED','REJECTED','WITHDRAWN') and a.next_action is not null order by a.updated_at asc limit 100`,[agency.agencyId]);evidence=r.rows;answerType="FOLLOW_UP";answer=`${evidence.length} candidate${evidence.length===1?" needs":"s need"} a recorded follow-up action.`}
+  else if(q.includes("open request")&&q.includes("no ready")){const r=await query(`select req.request_id as "requestId",req.role,req.client_name as "clientName",req.location from nexus_person_agency_requests req where req.agency_id=$1 and req.status='OPEN' and not exists(select 1 from nexus_person_agency_applications a where a.agency_id=req.agency_id and a.request_id=req.request_id and a.readiness_status='READY' and ${visibleApplication}) order by req.updated_at desc limit 100`,[agency.agencyId]);evidence=r.rows;answerType="OPEN_REQUESTS_WITHOUT_READY";answer=`${evidence.length} open request${evidence.length===1?" has":"s have"} no READY candidate recorded.`}
   else if(q.includes("documents")&&q.includes("expir")){answerType="DOCUMENT_EXPIRY_NOT_AVAILABLE";answer="The current Agency projection does not contain trustworthy certificate expiry dates, so I will not infer or invent document-expiry results."}
   else if(q.includes("worked in")){answerType="WORK_HISTORY_NOT_AVAILABLE";answer="The current recruiter-safe Agency dataset does not contain verified work-history locations, so I will not treat preferred location as proof that someone worked there."}
   res.json({schema:"nosmo-agency-ask-nexus-answer/v1",agency:{agencyId:agency.agencyId,name:agency.name},question,answerType,answer,evidence,evidenceCount:evidence.length,tenantScoped:true,privateWorkerFieldsIncluded:false,generatedFromAgencyDataOnly:true});
@@ -371,8 +497,7 @@ app.post("/api/person-card/agency/v1/invites",async(req,res)=>{
     if(rosterWorkerId){await client.query(`update nexus_person_agency_roster_workers set connection_status='INVITED',invitation_sent_at=now(),invitation_expires_at=$3,updated_by_user_id=$4,updated_at=now() where agency_id=$1 and roster_worker_id=$2`,[agency.agencyId,rosterWorkerId,new Date(expiresAt),req.user.id])}
     await client.query("commit");
   }catch(error){await client.query("rollback");console.error("Agency invite persistence failed",error);res.status(503).json({error:"NEXUS_AGENCY_INVITE_PERSIST_FAILED"});return}finally{client.release()}
-  onboardingUrl.searchParams.set("inviteToken",token);onboardingUrl.searchParams.set("inviteId",inviteId);onboardingUrl.searchParams.set("agency",agency.name);
-  if(trade)onboardingUrl.searchParams.set("trade",trade);if(location)onboardingUrl.searchParams.set("location",location);
+  onboardingUrl.hash = new URLSearchParams({connect: token}).toString();
   res.status(201).json({schema:"nexus-person-onboarding-invite-created/v1",inviteId,expiresAt:new Date(expiresAt).toISOString(),onboardingUrl:onboardingUrl.toString(),invitePersisted:true,tenantScoped:true,consentGranted:false,recruiterSafeAccessGranted:false,privateWorkerFieldsIncluded:false});
 });
 

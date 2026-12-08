@@ -1,13 +1,16 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import jobSeed from "./job-seed.json";
 import { isDirectVacancyUrl } from "./job-link";
+import { parseWorkerInviteToken, readWorkerInvite } from "./worker-invite";
 import {
   LIVE_SEARCH_MAX_POLLS,
   LIVE_SEARCH_POLL_INTERVAL_MS,
   mergeUniqueVacancies,
 } from "./search-v2";
 import "./camera.css";
+import SiteEvidence from "./site-evidence";
+import SiteSafety from "./site-safety";
+import SiteDiary from "./site-diary";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -46,6 +49,21 @@ import {
   Upload,
   X,
 } from "lucide-react";
+const INVITE_SIGN_IN_STORAGE = "nosmo-work-agency-invite-sign-in";
+
+async function responseRecord(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await response.json().catch(() => null);
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function acknowledgeNativeShare(id: string) {
+  const bridge = window.NosmoAndroid;
+  if (bridge?.postMessage) bridge.postMessage(id);
+  else bridge?.ackShare?.(id);
+}
+
 type Status = "New" | "To apply" | "Applied" | "Reply" | "Interview" | "Offer" | "Rejected" | "Closed";
 type Job = {
   id: number;
@@ -288,9 +306,6 @@ type FileSystemDirectoryHandleLike = {
   getDirectoryHandle: (name: string, options: { create: boolean }) => Promise<FileSystemDirectoryHandleLike>;
   getFileHandle: (name: string, options: { create: boolean }) => Promise<FileSystemFileHandleLike>;
 };
-type DirectoryPickerWindow = Window & {
-  showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<FileSystemDirectoryHandleLike>;
-};
 type DocumentCategory = "All" | "CVs" | "Cards & licences" | "Certificates & training" | "ID / Right to Work" | "Other";
 type NexusDocumentCategory = Exclude<DocumentCategory, "All">;
 type NexusDocumentType = "cv" | "cscs_card" | "certificate" | "training" | "right_to_work" | "id_document" | "job_advert" | "drawing" | "reference" | "payslip" | "timesheet" | "work_photo" | "other";
@@ -422,7 +437,7 @@ type NativeShareConflict = {
 declare global {
   interface Window {
     __NOSMO_RECEIVE_NATIVE_SHARE__?: (payload: NativeSharePayload) => void;
-    NosmoAndroid?: { ackShare: (id: string) => void };
+    NosmoAndroid?: { ackShare?: (id: string) => void; postMessage?: (id: string) => void };
   }
 }
 type AgencyPackItemKey = "references" | "right_to_work" | "address" | "cscs" | "certificates" | "id";
@@ -872,129 +887,6 @@ const liveSearches = [
   { label: "Painter / decorator", url: "https://uk.indeed.com/jobs?q=painter+decorator&l=Leeds%2C+West+Yorkshire" },
   { label: "Delivery / van driver", url: "https://uk.indeed.com/jobs?q=delivery+van+driver&l=Leeds%2C+West+Yorkshire" },
 ];
-const legacySeed: Job[] = [
-  {
-    id: 1,
-    company: "Premier Inn Huddersfield Central",
-    role: "Housekeeping Team Member",
-    area: "Huddersfield",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Short morning shifts",
-    contact: "Whitbread careers portal",
-    phone: "",
-    whatsapp: false,
-    note: "CV: Housekeeping",
-    category: "HOTEL / HOUSEKEEPING",
-    distance: "Approx. 2 mi",
-    transport: "HIGH",
-    travelTime: "20–30 min",
-    cv: "07 — HOTEL HOUSEKEEPING",
-    method: "Manual careers portal",
-    applicationLink: "https://www.whitbreadcareers.com/",
-    source: "Local Jobs sheet",
-  },
-  {
-    id: 2,
-    company: "Myton Food Group / Morrisons",
-    role: "Production Operative - Warehouse / Despatch Nights",
-    area: "Farmers Boy Manufacturing, Huddersfield",
-    status: "To apply",
-    date: "27 Aug",
-    shift: "22:00–06:00",
-    contact: "Morrisons careers portal",
-    phone: "",
-    whatsapp: false,
-    note: "Morrisons confirmed formal applications must use careers site.",
-    category: "WAREHOUSE",
-    distance: "Approx. 2.5–3 mi",
-    transport: "HIGH to MEDIUM",
-    travelTime: "25–40 min",
-    days: "5 days out of 7",
-    contract: "Fixed-term, full-time",
-    cv: "02 — WAREHOUSE",
-    method: "Apply on Morrisons careers site",
-    applicationLink:
-      "https://www.morrisons.jobs/jobs/production-operative-warehouse-in-bradford.26421",
-    replyLink: "https://www.morrisons.jobs/",
-    source: "Local Jobs sheet",
-  },
-  {
-    id: 3,
-    company: "Huddersfield Teaching Hospitals",
-    role: "Catering Assistant",
-    area: "Huddersfield",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Part-time / flexible",
-    contact: "NHS Jobs / Trac",
-    phone: "",
-    whatsapp: false,
-    note: "CV: Kitchen & Catering",
-  },
-  {
-    id: 4,
-    company: "Carlton Bolling",
-    role: "General Kitchen Assistant",
-    area: "BD3",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Part-time / term-time",
-    contact: "School recruitment",
-    phone: "",
-    whatsapp: false,
-  },
-  {
-    id: 5,
-    company: "Mitie",
-    role: "Cleaner · Ref 102125",
-    area: "Undercliffe Health Care Centre, HD3 4RA",
-    status: "Reply",
-    date: "27 Aug",
-    shift: "Part-time",
-    contact: "Mitie careers",
-    phone: "",
-    whatsapp: false,
-    note: "Email reply: application must be completed through Mitie Careers.",
-    category: "CLEANING",
-    distance: "Approx. 0.5–1 mi",
-    transport: "HIGH",
-    travelTime: "10–20 min",
-    pay: "£12.71/h",
-    cv: "01 — CLEANING",
-    method: "Manual careers portal",
-    applicationLink: "https://careers.mitie.com/",
-    replyLink: "https://careers.mitie.com/",
-    source: "Email reply",
-  },
-  {
-    id: 6,
-    company: "Hollins Hall Hotel",
-    role: "Housekeeping / Breakfast",
-    area: "Baildon",
-    status: "To apply",
-    date: "Today",
-    shift: "Early shifts",
-    contact: "Hotel reception",
-    phone: "",
-    whatsapp: true,
-  },
-  {
-    id: 7,
-    company: "SBFM",
-    role: "Cleaner",
-    area: "Huddersfield",
-    status: "To apply",
-    date: "Today",
-    shift: "Morning",
-    contact: "Recruitment team",
-    phone: "",
-    whatsapp: false,
-  },
-];
-void legacySeed;
-const seed = jobSeed as Job[];
-const JOBS_SEED_VERSION = "mateusz-leeds-jobs-v1";
 const tone: Record<Status, string> = {
   New: "pill grey",
   "To apply": "pill grey",
@@ -1028,13 +920,13 @@ function inferCvJobTypes(text: string) {
   return [...new Set(found.length ? found : ["Site joiner", "Carpenter", "Shopfitter", "Working foreman", "Joinery supervisor", "Painter & decorator", "Sales representative", "Delivery driver"] )];
 }
 const defaultProfile: Profile = {
-  name: "NOSMO Worker",
+  name: "",
   email: "",
   applicationEmail: "",
   availableFrom: "",
-  travel: "Full UK driving licence · Leeds",
-  preferredWork: "Full-time · contract · permanent",
-  preferredShifts: "Flexible hours · local or travelling roles",
+  travel: "",
+  preferredWork: "",
+  preferredShifts: "",
 };
 const PROFILE_PHOTO_KEY = "nosmo-worker-profile-photo";
 const THEME_PRESETS: Array<{ id: ThemePreset; label: string; description: Record<AppLanguage, string> }> = [
@@ -1069,7 +961,7 @@ const UI_TEXT = {
     cvDatabase: "CVs + job database",
     savedAutomatically: "Saved automatically",
     downloadJobs: "Download local Jobs sheet",
-    restoreData: "Restore original data",
+    restoreData: "Clear saved jobs",
     settingsTitle: "Settings",
     settingsIntro: "Keep NOSMO Work simple, local and private.",
     preferences: "Preferences",
@@ -1116,7 +1008,7 @@ const UI_TEXT = {
     cvDatabase: "CV i baza ofert pracy",
     savedAutomatically: "Zapisywane automatycznie",
     downloadJobs: "Pobierz lokalny arkusz ofert",
-    restoreData: "Przywróć dane początkowe",
+    restoreData: "Wyczyść zapisane oferty",
     settingsTitle: "Ustawienia",
     settingsIntro: "NOSMO Work pozostaje prosty, lokalny i prywatny.",
     preferences: "Preferencje",
@@ -1319,7 +1211,7 @@ function parseJobsCsv(text: string): Job[] {
 }
 export default function Home() {
   const [active, setActive] = useState("Worker Card"),
-    [jobs, setJobs] = useState<Job[]>(seed),
+    [jobs, setJobs] = useState<Job[]>([]),
     [query, setQuery] = useState(""),
     [jobsFilterQuery, setJobsFilterQuery] = useState(""),
     [jobSearchCriteria, setJobSearchCriteria] = useState<JobSearchCriteria>(DEFAULT_JOB_SEARCH_CRITERIA),
@@ -1345,10 +1237,9 @@ export default function Home() {
     [searchModal, setSearchModal] = useState(false),
     [askNexusModal, setAskNexusModal] = useState(false),
     [workCameraModal, setWorkCameraModal] = useState(false),
-    [workPhoto, setWorkPhoto] = useState<File | null>(null),
-    [cameraMessage, setCameraMessage] = useState(""),
+    [siteSafetyModal, setSiteSafetyModal] = useState(false),
+    [siteDiaryModal, setSiteDiaryModal] = useState(false),
     [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
-    [searchStep, setSearchStep] = useState<"criteria" | "found">("criteria"),
     [profileModal, setProfileModal] = useState(false),
     [selected, setSelected] = useState<Job | null>(null),
     [profile, setProfile] = useState<Profile>(defaultProfile),
@@ -1392,6 +1283,7 @@ export default function Home() {
     [pendingConnectionToken, setPendingConnectionToken] = useState(""),
     [connectionNotice, setConnectionNotice] = useState(""),
     [connectingAgency, setConnectingAgency] = useState(false),
+    [revokingAgency, setRevokingAgency] = useState<string | null>(null),
     [availabilityMenu, setAvailabilityMenu] = useState<"card" | null>(null),
     [agencyPackOpen, setAgencyPackOpen] = useState(false),
     [agencyReplyState, setAgencyReplyState] = useState<AgencyReplyState>("idle"),
@@ -1400,8 +1292,8 @@ export default function Home() {
     [agencyPackSelections, setAgencyPackSelections] = useState<AgencyPackItemKey[]>([]),
     [agencyPackContactId, setAgencyPackContactId] = useState(""),
     [agencyPackDetails, setAgencyPackDetails] = useState<AgencyPackDetails>({
-      referenceOne: "Daniel Pelc - Site Manager, previous project",
-      referenceTwo: "Big Red Construction - final handover project",
+      referenceOne: "",
+      referenceTwo: "",
       address: "",
       shareCode: "",
       shareCodeExpiry: "",
@@ -1509,7 +1401,9 @@ export default function Home() {
     window.addEventListener("appinstalled", handleInstalled);
     standaloneQuery.addEventListener("change", handleDisplayMode);
 
-    if ("serviceWorker" in navigator) {
+    if (document.querySelector('meta[name="nosmo-android-bundle"]')) {
+      setPwaOfflineReady(true);
+    } else if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js", { scope: "/" })
         .then(() => navigator.serviceWorker.ready)
@@ -1585,34 +1479,6 @@ export default function Home() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.skin = themePreset;
   }, [theme, themePreset]);
-  async function saveWorkPhoto() {
-    if (!workPhoto) return;
-    const stamp = new Date().toISOString().replaceAll(":", "-").replace(".", "-");
-    const extension = workPhoto.name.split(".").pop() || "jpg";
-    const filename = `NOSMO-work-${stamp}.${extension}`;
-    try {
-      const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
-      if (picker) {
-        const chosenFolder = await picker({ mode: "readwrite" });
-        const workFolder = await chosenFolder.getDirectoryHandle("NOSMO Work Photos", { create: true });
-        const fileHandle = await workFolder.getFileHandle(filename, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(workPhoto);
-        await writable.close();
-        setCameraMessage("Saved in NOSMO Work Photos.");
-        return;
-      }
-      const url = URL.createObjectURL(workPhoto);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(url);
-      setCameraMessage("Saved through Downloads. Move it to your NOSMO Work Photos folder.");
-    } catch (error) {
-      if ((error as Error).name !== "AbortError") setCameraMessage("The photo was not saved. Choose the work folder and try again.");
-    }
-  }
   function configureGoogleDrive() {
     localStorage.setItem("nosmo-drive-setup", "started");
     setDriveSetupState("started");
@@ -1664,9 +1530,18 @@ export default function Home() {
     setContactEditor(null);
     setImportNotice(`${contactEditor.name} tags updated. The contact workbook is refreshing in the background.`);
   }
-  function acknowledgeNativeShare(id: string) {
+  const INVITE_SIGN_IN_STORAGE = "nosmo-work-agency-invite-sign-in";
+
+async function responseRecord(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await response.json().catch(() => null);
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function acknowledgeNativeShare(id: string) {
     rememberNativeShareId(id);
-    window.NosmoAndroid?.ackShare(id);
+    acknowledgeNativeShare(id);
   }
   function recordNativeShare(payload: NativeSharePayload, action: "saved" | "updated" | "separate") {
     const source = nativeShareSource(payload);
@@ -1748,7 +1623,7 @@ export default function Home() {
   }
   function processNativeShare(payload: NativeSharePayload) {
     if (nativeShareWasProcessed(payload.id)) {
-      window.NosmoAndroid?.ackShare(payload.id);
+      acknowledgeNativeShare(payload.id);
       return;
     }
     if (payload.kind === "contact") {
@@ -2017,21 +1892,17 @@ export default function Home() {
   }
   useEffect(() => {
     (async () => {
-      if (localStorage.getItem("mateusz-jobs-seed-version") !== JOBS_SEED_VERSION) {
-        setJobs(seed);
-        localStorage.setItem("mateusz-jobs-seed-version", JOBS_SEED_VERSION);
-        setReady(true);
-        return;
+      let savedJobs: Job[] | undefined;
+      try {
+        const cached: unknown = JSON.parse(localStorage.getItem("mateusz-job-hub") || "null");
+        if (Array.isArray(cached)) savedJobs = cached;
+      } catch {}
+      if (!savedJobs) {
+        savedJobs = await readLocalFile("Jobs.csv")
+          .then(async (sheet) => sheet ? parseJobsCsv(await sheet.text()) : undefined)
+          .catch(() => undefined);
       }
-      const sheet = await readLocalFile("Jobs.csv").catch(() => undefined);
-      if (sheet) {
-        setJobs(parseJobsCsv(await sheet.text()));
-      } else {
-        const cached = localStorage.getItem("mateusz-job-hub");
-        if (cached) {
-          try { setJobs(JSON.parse(cached)); } catch {}
-        }
-      }
+      if (savedJobs) setJobs(savedJobs);
       setReady(true);
     })();
   }, []);
@@ -2158,11 +2029,6 @@ export default function Home() {
     const savedAlerts = localStorage.getItem("mateusz-alerts") !== "off";
     const savedShowWhatsapp = localStorage.getItem("mateusz-whatsapp") !== "off";
     const a = localStorage.getItem("mateusz-availability");
-    if (localStorage.getItem("mateusz-location-version") !== "leeds-v1") {
-      savedProfile = defaultProfile;
-      localStorage.setItem("mateusz-job-profile", JSON.stringify(defaultProfile));
-      localStorage.setItem("mateusz-location-version", "leeds-v1");
-    }
     queueMicrotask(() => {
       if (savedProfile) setProfile(savedProfile);
       setAlerts(savedAlerts);
@@ -2171,13 +2037,28 @@ export default function Home() {
     });
   }, []);
   useEffect(() => {
+    const invite = readWorkerInvite(new URL(window.location.href));
+    let token = invite.token;
+    if (invite.cleanUrl !== null) window.history.replaceState(window.history.state, "", invite.cleanUrl);
+    try {
+      const stored = window.sessionStorage.getItem(INVITE_SIGN_IN_STORAGE);
+      window.sessionStorage.removeItem(INVITE_SIGN_IN_STORAGE);
+      if (invite.cleanUrl === null && stored) {
+        const pending = JSON.parse(stored) as { token?: unknown; expiresAt?: number };
+        if (typeof pending.expiresAt === "number" && pending.expiresAt > Date.now()) {
+          token = parseWorkerInviteToken(pending.token);
+        }
+      }
+    } catch {
+      // A restricted browser may disable session storage.
+    }
     void loadWorkerStatus();
-    const token = new URLSearchParams(window.location.search).get("connect")?.trim() || "";
     if (token) {
+      const inviteToken = token;
       queueMicrotask(() => {
-        setPendingConnectionToken(token);
+        setPendingConnectionToken(inviteToken);
         setActive("Worker Card");
-        void loadConnectionInvite(token);
+        void loadConnectionInvite(inviteToken);
       });
     }
     // Initial identity and invite resolution only.
@@ -2262,11 +2143,11 @@ export default function Home() {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ query: value, batch: nextBatch, profile, jobTypes: selectedJobTypes, criteria: jobSearchCriteria, existing }),
           });
-          const started = await response.json().catch(() => ({}));
+          const started = await responseRecord(response);
           const startedTasks = normalizeBackgroundTasks(started.tasks);
           if (!response.ok || response.status !== 202 || !startedTasks.length) {
-            const failure = new Error(started.error || "Live AI search could not start.") as Error & { code?: string };
-            failure.code = started.code;
+            const failure = new Error(typeof started.error === "string" ? started.error : "Live AI search could not start.") as Error & { code?: string };
+            if (typeof started.code === "string") failure.code = started.code;
             throw failure;
           }
           tasks = startedTasks;
@@ -2290,7 +2171,7 @@ export default function Home() {
             if (consecutiveConnectionFailures <= 4) continue;
             throw new Error("Connection was interrupted. Tap Search again to resume the same live search.");
           }
-          const progress = await response.json().catch(() => ({}));
+          const progress = await responseRecord(response);
           if (response.status === 202) {
             consecutiveConnectionFailures = 0;
             pollAfterMs = Number(progress.pollAfterMs) || LIVE_SEARCH_POLL_INTERVAL_MS;
@@ -2302,8 +2183,8 @@ export default function Home() {
               consecutiveConnectionFailures += 1;
               continue;
             }
-            const failure = new Error(progress.error || "Live AI search is unavailable.") as Error & { code?: string };
-            failure.code = progress.code;
+            const failure = new Error(typeof progress.error === "string" ? progress.error : "Live AI search is unavailable.") as Error & { code?: string };
+            if (typeof progress.code === "string") failure.code = progress.code;
             throw failure;
           }
           data = progress;
@@ -2360,8 +2241,15 @@ export default function Home() {
     window.setTimeout(() => document.getElementById(requestedKind === "Work" ? "jobs-live-search" : "work-search-results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }
   async function shareWorkCard() {
-    const text = `${profile.name}\nAvailability: ${availability === "red" ? "Busy" : availability === "yellow" ? `Ready on ${displayDate}` : "Available"}\nRoles: Site joiner, working foreman, sales, painter, delivery driver\nLocation: Leeds, West Yorkshire\nWork preferences: ${profile.preferredWork}\nTravel: ${profile.travel}`;
-    if (navigator.share) await navigator.share({ title: `${profile.name} - NOSMO Work Card`, text });
+    const status = availability === "red" ? "Busy" : availability === "yellow" ? `Ready on ${displayDate}` : "Available";
+    const text = [
+      profile.name || "NOSMO Worker",
+      `Availability: ${status}`,
+      selectedJobTypes.length ? `Preferred roles: ${selectedJobTypes.join(", ")}` : "",
+      profile.preferredWork ? `Work preferences: ${profile.preferredWork}` : "",
+      profile.travel ? `Travel: ${profile.travel}` : "",
+    ].filter(Boolean).join("\n");
+    if (navigator.share) await navigator.share({ title: `${profile.name || "NOSMO Worker"} - NOSMO Work Card`, text });
     else await navigator.clipboard.writeText(text);
   }
   async function workerApi<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -2373,7 +2261,7 @@ export default function Home() {
         ...init.headers,
       },
     });
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const payload = await responseRecord(response);
     if (!response.ok) {
       const error = new Error(typeof payload.error === "string" ? payload.error : `HTTP_${response.status}`) as Error & { status?: number };
       error.status = response.status;
@@ -2457,7 +2345,10 @@ export default function Home() {
         suggestedTrade: string | null;
         suggestedLocation: string | null;
         expiresAt: string;
-      }>(`/connection?token=${encodeURIComponent(token)}`);
+      }>("/connection/preview", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
       setConnectionInvite({ token, ...result });
       setConnectionNotice("");
     } catch (error) {
@@ -2482,6 +2373,7 @@ export default function Home() {
         method: "POST",
         body: JSON.stringify({
           token: connectionInvite.token,
+          approveRecruiterSafeAccess: true,
           displayName: profile.name,
           primaryTrade: selectedJobTypes[0] || "Joinery",
           location: "Leeds, West Yorkshire",
@@ -2490,12 +2382,30 @@ export default function Home() {
       setConnectionNotice(`${connectionInvite.agency.name} is connected. Future status changes update automatically.`);
       setConnectionInvite(null);
       setPendingConnectionToken("");
-      window.history.replaceState({}, "", window.location.pathname);
       await loadWorkerStatus();
     } catch {
       setConnectionNotice("The agency could not be connected. Ask them for a new secure link.");
     } finally {
       setConnectingAgency(false);
+    }
+  }
+  async function revokeAgencyConnection(agency: ConnectedAgency) {
+    if (revokingAgency || connectingAgency || availabilitySyncState !== "synced") return;
+    if (!window.confirm(`Disconnect ${agency.name}? This stops future recruiter-safe profile access. It does not erase copies already held by the agency.`)) return;
+    setRevokingAgency(agency.agencyId);
+    setConnectionNotice("Removing agency access...");
+    try {
+      await workerApi("/connection/revoke", {
+        method: "POST",
+        body: JSON.stringify({ agencyId: agency.agencyId }),
+      });
+      setConnectedAgencies((current) => current.filter((item) => item.agencyId !== agency.agencyId));
+      setConnectionNotice("Access removal requested successfully. Refreshing connected agencies...");
+      await loadWorkerStatus();
+    } catch {
+      setConnectionNotice("Could not confirm removal. Refresh your connections and try again.");
+    } finally {
+      setRevokingAgency(null);
     }
   }
   function openAgencyPackManual() {
@@ -2683,16 +2593,6 @@ export default function Home() {
     const workbook = await readLocalFile("NOSMO-Work-Contacts.xlsx").catch(() => undefined);
     downloadFile(workbook || await makeContactsWorkbook(workContacts));
   }
-  const discovered: Job[] = seed.slice(0, 3);
-  function addDiscovered() {
-    setJobs((v) => [
-      ...discovered.filter(
-        (n) => !v.some((j) => j.company === n.company && j.role === n.role),
-      ),
-      ...v,
-    ]);
-    setSearchStep("found");
-  }
   async function runAutopilot() {
     setAutopilotStep("running");
     setAutopilotError("");
@@ -2703,7 +2603,7 @@ export default function Home() {
         body: JSON.stringify({ profile, jobTypes: selectedJobTypes, existing: jobs.map(({ company, role }) => ({ company, role })) }),
       });
       if (!response.ok) throw new Error("Live search is not connected yet.");
-      const data = await response.json();
+      const data = await responseRecord(response);
       if (!Array.isArray(data.jobs) || !data.jobs.length) throw new Error("No verified live jobs were returned.");
       const found = data.jobs;
     const normalized: Job[] = found.map((job: Partial<Job>, i: number) => ({
@@ -2944,7 +2844,6 @@ export default function Home() {
     : availability === "yellow"
       ? `Ready on ${displayDate}`
       : "Available";
-  const localFolder = `${profile.name || "Worker"} - Work`;
   const smartDocumentIds = new Set(smartDocuments.map((document) => document.id));
   const standaloneCvs = dynamicCvs.filter((cv) => !smartDocumentIds.has(cv.id));
   const documentCounts: Record<DocumentCategory, number> = {
@@ -3369,12 +3268,9 @@ export default function Home() {
                     />
                   </label>
                   <div>
-                    <h2>{profile.name}</h2>
-                    <p>Joinery · Sales · Painter · Delivery</p>
-                    <small>
-                      <MapPin />
-                      Leeds, West Yorkshire · Full UK driving licence
-                    </small>
+                    <h2>{profile.name || "NOSMO Worker"}</h2>
+                    {selectedJobTypes.length > 0 && <p>{selectedJobTypes.join(" · ")}</p>}
+                    {profile.travel && <small><MapPin />{profile.travel}</small>}
                   </div>
                   <div className="profile-actions">
                     <button onClick={() => setProfileModal(true)}>Edit</button>
@@ -3398,7 +3294,16 @@ export default function Home() {
                   <section className="worker-connection-invite needs-sign-in">
                     <ShieldCheck />
                     <div><small>SECURE AGENCY CONNECTION</small><h3>Sign in to review this link</h3><p>The invitation stays pending until you explicitly approve it.</p></div>
-                    <a href={`/signin-with-chatgpt?return_to=${encodeURIComponent(`/?connect=${pendingConnectionToken}`)}`} target="_top">Sign in</a>
+                    <a href="/signin-with-chatgpt?return_to=%2F" target="_top" onClick={() => {
+                      try {
+                        window.sessionStorage.setItem(INVITE_SIGN_IN_STORAGE, JSON.stringify({
+                          token: pendingConnectionToken,
+                          expiresAt: Date.now() + 15 * 60 * 1000,
+                        }));
+                      } catch {
+                        // The invitation can be opened again after authentication.
+                      }
+                    }}>Sign in</a>
                   </section>
                 )}
                 <section className="availability-command" aria-labelledby="availability-command-title">
@@ -3447,7 +3352,21 @@ export default function Home() {
                         ? <button type="button" onClick={() => void syncAvailability(availability, profile.availableFrom)}>Retry</button>
                         : null}
                   </div>
-                  {connectionNotice && <small className="worker-connection-notice"><Check />{connectionNotice}</small>}
+                  {availabilitySyncState === "synced" && connectedAgencies.length > 0 && (
+                    <details className="worker-card-details">
+                      <summary><span><b>Connected agencies</b><small>Manage recruiter-safe access</small></span><ChevronDown /></summary>
+                      {connectedAgencies.map((agency) => (
+                        <div className="availability-sync-row" key={agency.agencyId}>
+                          <span><b>{agency.name}</b><small>Recruiter-safe profile access</small></span>
+                          <button type="button" disabled={Boolean(revokingAgency) || connectingAgency}
+                            onClick={() => void revokeAgencyConnection(agency)}>
+                            {revokingAgency === agency.agencyId ? "Disconnecting..." : "Disconnect"}
+                          </button>
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                  {connectionNotice && <small className="worker-connection-notice" role="status">{connectionNotice}</small>}
                 </section>
                 <details className="worker-card-details">
                   <summary><span><b>Work profile</b><small>Preferences, skills, projects and references</small></span><ChevronDown /></summary>
@@ -3464,11 +3383,6 @@ export default function Home() {
                       <b>{x[1]}</b>
                     </label>
                   ))}
-                  </div>
-                  <div className="work-card-columns">
-                  <article><small>RECENT PROJECTS</small><h3>Tesco national refurbishment programme</h3><p>Site Joiner · Dormy / Optimal FM · 2026</p><h3>Seven-storey residential development</h3><p>Finishing, snagging and final handover · Big Red Construction · 2025</p></article>
-                  <article><small>SKILLS</small><div className="work-tags"><span>2nd Fix</span><span>Fire Doors</span><span>Fit-out</span><span>Snagging</span><span>Drawings</span><span>Working foreman</span></div><small>LICENCES & TICKETS</small><p>CSCS Skilled Worker · SMSTS · Full UK driving licence</p></article>
-                  <article><small>REFERENCES & NOTES</small><h3>Daniel Pelc</h3><p>Site Manager · previous project · Ready</p><h3>Big Red Construction</h3><p>Final handover project · Available on request</p><p>Employer and agency notes remain private until the worker chooses to share them.</p></article>
                   </div>
                 </details>
               </section>
@@ -3508,7 +3422,9 @@ export default function Home() {
                     />
                   </span>
                 </label>
-                <button type="button" className="nexus-command-module" onClick={()=>{setWorkPhoto(null);setCameraMessage("");setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>setSiteDiaryModal(true)}><i className="nexus-command-icon"><CalendarDays/></i><span>Site Diary</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
@@ -3694,14 +3610,15 @@ export default function Home() {
                       <button
                         className="settings-restore"
                         onClick={() => {
-                          localStorage.removeItem("mateusz-job-hub");
-                          setJobs(seed);
+                          if (!window.confirm("Clear all saved jobs on this device?")) return;
+                          localStorage.setItem("mateusz-job-hub", "[]");
+                          setJobs([]);
                         }}
                       ><Trash2/>{ui.restoreData}</button>
                     </div>
                   </div>
                 </details>
-                <small className="settings-version">NOSMO WORK · V1.0105</small>
+                <small className="settings-version">NOSMO WORK · V1.0218</small>
               </section>
             </>
           )}
@@ -3801,7 +3718,7 @@ export default function Home() {
                   </article>
                 </section>
               </details>
-              <details className="import-inbox integration-inbox-disclosure panel" key={importRecords.length ? "items" : "empty"} defaultOpen={importRecords.length > 0}>
+              <details className="import-inbox integration-inbox-disclosure panel" key={importRecords.length ? "items" : "empty"} open={importRecords.length > 0}>
                 <summary>
                   <div><small>PRIVATE INBOX</small><h2>Imported items</h2><p>{importRecords.length} item{importRecords.length === 1 ? "" : "s"} saved on this device</p></div>
                   <span>{importRecords.length || "Empty"}<ChevronDown/></span>
@@ -3965,6 +3882,22 @@ export default function Home() {
           </section>
         </div>
       )}
+      {siteDiaryModal && (
+        <div className="backdrop" onMouseDown={()=>setSiteDiaryModal(false)}>
+          <section className="work-camera-modal" onMouseDown={e=>e.stopPropagation()}>
+            <header><div><small>NOSMO SITE DIARY</small><h2>Daily work records</h2></div><button aria-label="Close Site Diary" onClick={()=>setSiteDiaryModal(false)}><X/></button></header>
+            <SiteDiary/>
+          </section>
+        </div>
+      )}
+      {siteSafetyModal && (
+        <div className="backdrop" onMouseDown={()=>setSiteSafetyModal(false)}>
+          <section className="work-camera-modal" onMouseDown={e=>e.stopPropagation()}>
+            <header><div><small>NOSMO SITE SAFETY</small><h2>Safety records</h2></div><button aria-label="Close Site Safety" onClick={()=>setSiteSafetyModal(false)}><X/></button></header>
+            <SiteSafety/>
+          </section>
+        </div>
+      )}
       {workCameraModal && (
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
           <section className="work-camera-modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -3972,11 +3905,8 @@ export default function Home() {
             <p>Take photos of site progress, defects, documents, materials or tools. Nothing is uploaded to NOSMO.</p>
             {driveSetupState === "ask" && <div className="drive-setup-question"><img src="/app-icons/drive.svg" alt="Google Drive"/><div><b>Configure Google Drive?</b><p>You can keep a separate cloud copy of your NOSMO work photos.</p></div><div className="drive-setup-actions"><button onClick={configureGoogleDrive}>Yes, configure now</button><button onClick={remindDriveLater}>Remind me later</button></div></div>}
             {driveSetupState === "started" && <div className="drive-setup-status"><img src="/app-icons/drive.svg" alt=""/><span>Google Drive setup was opened. Photos stay local until a real connection is confirmed.</span></div>}
-            <label className="camera-capture"><Camera/>Take a work photo<input type="file" accept="image/*" capture="environment" onChange={(e)=>{setWorkPhoto(e.target.files?.[0] || null);setCameraMessage("")}}/></label>
-            {workPhoto && <div className="camera-file"><img src={URL.createObjectURL(workPhoto)} alt="Work photo preview"/><div><b>{workPhoto.name}</b><small>Ready to save locally</small></div></div>}
-            {workPhoto && <button className="camera-save" onClick={saveWorkPhoto}><FolderOpen/>Save to NOSMO Work Photos</button>}
-            {cameraMessage && <div className="camera-message"><Check/>{cameraMessage}</div>}
-            <small className="camera-privacy"><ShieldCheck/>The browser asks before accessing a folder. Photos are never mixed with applications or shared automatically.</small>
+            <SiteEvidence/>
+            <small className="camera-privacy"><ShieldCheck/>Photos are stored locally in this browser. Download important originals before clearing app data; no automatic sharing.</small>
           </section>
         </div>
       )}
@@ -4019,168 +3949,128 @@ export default function Home() {
                 <small>CHATGPT JOB FINDER</small>
                 <h2>Search for {profile.name || "this worker"}</h2>
               </div>
-              <button onClick={() => setSearchModal(false)}>
-                <X />
-              </button>
-            </header>
-            {searchStep === "criteria" ? (
-              <>
-                <div className="chat-bubble">
-                  Tell me what work fits today. I will use the same criteria as
-                  yesterday and avoid duplicates already in the local Jobs sheet.
-                </div>
-                <div className="criteria">
-                  <label>
-                    <span>
-                      Maximum distance from Leeds <b>15 miles</b>
-                    </span>
-                    <input type="range" min="1" max="30" defaultValue="15" />
-                  </label>
-                  <label>
-                    <span>
-                      Maximum travel time <b>60 min</b>
-                    </span>
-                    <input
-                      type="range"
-                      min="15"
-                      max="120"
-                      step="5"
-                      defaultValue="60"
-                    />
-                  </label>
-                  <div className="job-types-filter">
-                    <span>
-                      Job types
-                      <b>{selectedJobTypes.length} selected</b>
-                    </span>
-                    <small className="auto-cv-note">
-                      <Check /> Selected automatically from {dynamicCvs.length} uploaded CV{dynamicCvs.length === 1 ? "" : "s"}
-                    </small>
-                    <div className="type-actions">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedJobTypes([...jobTypeOptions])}
-                      >
-                        Select all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedJobTypes([])}
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                    <section>
-                      {jobTypeOptions.map((x) => (
-                        <label key={x}>
-                          <input
-                            type="checkbox"
-                            checked={selectedJobTypes.includes(x)}
-                            onChange={(e) =>
-                              setSelectedJobTypes((current) =>
-                                e.target.checked
-                                  ? [...current, x]
-                                  : current.filter((item) => item !== x),
-                              )
-                            }
-                          />
-                          {x}
-                        </label>
-                      ))}
-                    </section>
-                  </div>
-                  <div>
-                    <span>Working hours</span>
-                    <section>
-                      {["Short mornings", "Day", "Evening", "Night"].map(
-                        (x) => (
-                          <label key={x}>
-                            <input
-                              type="checkbox"
-                              defaultChecked={x !== "Day"}
-                            />
-                            {x}
-                          </label>
-                        ),
-                      )}
-                    </section>
-                  </div>
-                  <label>
-                    <span>
-                      Minimum pay <b>£12.21/h</b>
-                    </span>
-                    <input
-                      type="range"
-                      min="10"
-                      max="20"
-                      step=".25"
-                      defaultValue="12.25"
-                    />
-                  </label>
-                  <div className="criteria-flags">
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      Public transport possible
-                    </label>
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      No experience / training offered
-                    </label>
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      Part-time or flexible preferred
-                    </label>
-                  </div>
-                </div>
-                <button
-                  className="primary search-now"
-                  onClick={() => openExternal("https://uk.indeed.com/jobs?q=joiner+OR+carpenter+OR+painter+OR+decorator+OR+trade+counter+sales+OR+delivery+driver&l=Leeds%2C+West+Yorkshire")}
-                >
-                  <Search />
-                  Open live searches
-                </button>
-                <p className="integration-note">
-                  Opens current Leeds searches in your browser. Results are not
-                  added automatically; use Add job after checking the vacancy.
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="chat-bubble success">
-                  <Check />I found {discovered.length} matching jobs. They are
-                  already in the app and saved in {localFolder}.
-                </div>
-                <div className="found-list">
-                  {discovered.map((j) => (
-                    <article key={j.id}>
-                      <Logo name={j.company} />
-                      <div>
-                        <b>{j.role}</b>
-                        <small>
-                          {j.company} · {j.distance} · {j.pay}
-                        </small>
-                      </div>
-                      <span className="pill green">{j.transport}</span>
-                    </article>
-                  ))}
-                </div>
-                <div className="search-actions">
-                  <button onClick={() => setSearchStep("criteria")}>
-                    Change filters
+          <button onClick={() => setSearchModal(false)}>
+            <X />
+          </button>
+        </header>
+            <div className="chat-bubble">
+              Tell me what work fits today. I will use the same criteria as
+              yesterday and avoid duplicates already in the local Jobs sheet.
+            </div>
+            <div className="criteria">
+              <label>
+                <span>
+                  Maximum distance from Leeds <b>15 miles</b>
+                </span>
+                <input type="range" min="1" max="30" defaultValue="15" />
+              </label>
+              <label>
+                <span>
+                  Maximum travel time <b>60 min</b>
+                </span>
+                <input
+                  type="range"
+                  min="15"
+                  max="120"
+                  step="5"
+                  defaultValue="60"
+                />
+              </label>
+              <div className="job-types-filter">
+                <span>
+                  Job types
+                  <b>{selectedJobTypes.length} selected</b>
+                </span>
+                <small className="auto-cv-note">
+                  <Check /> Selected automatically from {dynamicCvs.length} uploaded CV{dynamicCvs.length === 1 ? "" : "s"}
+                </small>
+                <div className="type-actions">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedJobTypes([...jobTypeOptions])}
+                  >
+                    Select all
                   </button>
                   <button
-                    className="primary"
-                    onClick={() => {
-                      setSearchModal(false);
-                      setActive("Applications");
-                    }}
+                    type="button"
+                    onClick={() => setSelectedJobTypes([])}
                   >
-                    <Check />
-                    View jobs
+                    Clear all
                   </button>
                 </div>
-              </>
-            )}
+                <section>
+                  {jobTypeOptions.map((x) => (
+                    <label key={x}>
+                      <input
+                        type="checkbox"
+                        checked={selectedJobTypes.includes(x)}
+                        onChange={(e) =>
+                          setSelectedJobTypes((current) =>
+                            e.target.checked
+                              ? [...current, x]
+                              : current.filter((item) => item !== x),
+                          )
+                        }
+                      />
+                      {x}
+                    </label>
+                  ))}
+                </section>
+              </div>
+              <div>
+                <span>Working hours</span>
+                <section>
+                  {["Short mornings", "Day", "Evening", "Night"].map(
+                    (x) => (
+                      <label key={x}>
+                        <input
+                          type="checkbox"
+                          defaultChecked={x !== "Day"}
+                        />
+                        {x}
+                      </label>
+                    ),
+                  )}
+                </section>
+              </div>
+              <label>
+                <span>
+                  Minimum pay <b>£12.21/h</b>
+                </span>
+                <input
+                  type="range"
+                  min="10"
+                  max="20"
+                  step=".25"
+                  defaultValue="12.25"
+                />
+              </label>
+              <div className="criteria-flags">
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  Public transport possible
+                </label>
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  No experience / training offered
+                </label>
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  Part-time or flexible preferred
+                </label>
+              </div>
+            </div>
+            <button
+              className="primary search-now"
+              onClick={() => openExternal("https://uk.indeed.com/jobs?q=joiner+OR+carpenter+OR+painter+OR+decorator+OR+trade+counter+sales+OR+delivery+driver&l=Leeds%2C+West+Yorkshire")}
+            >
+              <Search />
+              Open live searches
+            </button>
+            <p className="integration-note">
+              Opens current Leeds searches in your browser. Results are not
+              added automatically; use Add job after checking the vacancy.
+            </p>
           </section>
         </div>
       )}
@@ -4220,7 +4110,7 @@ export default function Home() {
             </section>
             <label>
               Email or contact
-              <input name="contact" placeholder="recruitment@company.co.uk" />
+              <input name="contact" placeholder="recruitment@example.invalid" />
             </label>
             <label>
               Phone

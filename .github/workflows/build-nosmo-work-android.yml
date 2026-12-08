@@ -1,19 +1,30 @@
-name: Build NOSMO Work Android APK
+name: Build NOSMO Worker and Agency Android
 
 on:
   push:
     branches:
       - main
+      - pilot/worker-native-camera
     paths:
-      - apps/work/android-app/**
-      - apps/work/tests/android-share-target.test.mjs
+      - apps/work/**
+      - apps/agency/android-app/**
+      - apps/agency/runtime/public/**
+      - packages/shared/android/**
+      - .github/scripts/check-android-apks.py
+      - .github/scripts/android-pilot-offline-smoke.py
+      - .github/scripts/test_check_android_apks.py
       - .github/workflows/build-nosmo-work-android.yml
   pull_request:
     branches:
       - main
     paths:
-      - apps/work/android-app/**
-      - apps/work/tests/android-share-target.test.mjs
+      - apps/work/**
+      - apps/agency/android-app/**
+      - apps/agency/runtime/public/**
+      - packages/shared/android/**
+      - .github/scripts/check-android-apks.py
+      - .github/scripts/android-pilot-offline-smoke.py
+      - .github/scripts/test_check_android_apks.py
       - .github/workflows/build-nosmo-work-android.yml
   workflow_dispatch:
 
@@ -25,14 +36,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
-    name: Build debug APK
+  build-debug-apks:
+    name: Build Worker and Agency debug APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Test APK version gate
+        run: python3 -m unittest discover -s .github/scripts -p test_check_android_apks.py
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: apps/work/package-lock.json
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -44,6 +67,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Install Worker web dependencies
+        working-directory: apps/work
+        run: npm run install:ci
+
       - name: Run native source checks
         working-directory: apps/work
         run: node --experimental-strip-types --test tests/android-share-target.test.mjs
@@ -52,12 +79,75 @@ jobs:
         working-directory: apps/work/android-app
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :agency:assembleDebug
 
-      - name: Upload installable debug APK
+      - name: Verify package IDs, version codes, signatures, icons and bundled clients
+        run: |
+          python3 .github/scripts/check-android-apks.py "$ANDROID_HOME/build-tools/35.0.0" \
+            apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
+            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk \
+            apps/agency/runtime/public
+
+      - name: Upload Worker debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: nosmo-work-v1.0104-debug-apk
+          name: nosmo-work-debug-apk-${{ github.event.pull_request.head.sha || github.sha }}
           path: apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload Agency debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nosmo-agency-debug-apk-${{ github.event.pull_request.head.sha || github.sha }}
+          path: apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Install and open both APKs offline on Android API 36
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo 'Android emulator requires a runner with accessible KVM.' >&2
+            exit 1
+          fi
+
+          export ANDROID_USER_HOME="$RUNNER_TEMP/nosmo-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "$image"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name nosmo-pilot \
+            --package "$image" --device pixel_7 --path "$ANDROID_AVD_HOME/nosmo-pilot.avd" < /dev/null
+          emulator="$ANDROID_HOME/emulator/emulator"
+          avds=$("$emulator" -list-avds)
+          if ! grep -Fxq nosmo-pilot <<< "$avds"; then
+            echo 'The Android emulator cannot find the pilot AVD it just created.' >&2
+            exit 1
+          fi
+
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          log="$RUNNER_TEMP/nosmo-emulator.log"
+          "$emulator" -avd nosmo-pilot -port 5554 -accel on \
+            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          if ! kill -0 "$emulator_pid" 2>/dev/null; then
+            tail -50 "$log"
+            exit 1
+          fi
+          if ! python3 .github/scripts/android-pilot-offline-smoke.py emulator-5554 \
+            apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
+            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk; then
+            tail -50 "$log"
+            exit 1
+          fi

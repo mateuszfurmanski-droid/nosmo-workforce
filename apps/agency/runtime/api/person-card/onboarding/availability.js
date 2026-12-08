@@ -1,11 +1,10 @@
 import crypto from "node:crypto";
 import pg from "pg";
+import { agencyDatabaseOptions } from "../../../database-options.js";
+import { isCalendarDate } from "../../../calendar-date.js";
 
 const {Pool}=pg;
-const pool=new Pool({
-  connectionString:process.env.DATABASE_URL,
-  ssl:process.env.NODE_ENV==="production"?{rejectUnauthorized:false}:undefined,
-});
+const pool=new Pool(agencyDatabaseOptions());
 
 function clean(value,max=180){
   if(typeof value!=="string")return undefined;
@@ -51,11 +50,6 @@ function applyCors(req,res){
   res.setHeader("Vary","Origin");
   return true;
 }
-function validReadyDate(value){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
-  const d=new Date(value+"T00:00:00Z");
-  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value;
-}
 function labelFor(state){return state==="busy"?"Busy":state==="from-date"?"Ready on date":"Available"}
 
 export default async function handler(req,res){
@@ -73,7 +67,7 @@ export default async function handler(req,res){
       res.status(400).json({error:"NEXUS_WORK_AVAILABILITY_INVALID"});return;
     }
     const rawDate=clean(req.body?.date||req.body?.availableFrom,40)||"";
-    if(state==="from-date"&&!validReadyDate(rawDate)){
+    if(state==="from-date"&&!isCalendarDate(rawDate)){
       res.status(400).json({error:"NEXUS_WORK_AVAILABILITY_DATE_REQUIRED"});return;
     }
     const availableFrom=state==="from-date"?rawDate:null;
