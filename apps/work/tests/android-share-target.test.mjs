@@ -22,8 +22,8 @@ test("Android registers one deliberate Share Target without broad private-data p
 });
 
 test("the Android package follows the public NOSMO Work V1 version line", () => {
-  assert.match(build, /versionCode\s*=\s*10104/);
-  assert.match(build, /versionName\s*=\s*"1\.0104"/);
+  assert.match(build, /versionCode\s*=\s*10218/);
+  assert.match(build, /versionName\s*=\s*"1\.0218"/);
   assert.doesNotMatch(build, /versionName\s*=\s*"0\.2\.0"/);
 });
 
@@ -57,9 +57,12 @@ test("confirmed native items use a bounded acknowledged queue", () => {
   assert.match(queue, /MAX_ITEMS = 20/);
   assert.match(queue, /fun enqueue/);
   assert.match(queue, /fun acknowledge/);
-  assert.match(activity, /addJavascriptInterface\(AndroidBridge\(\), "NosmoAndroid"\)/);
+  assert.match(activity, /addWebMessageListener\(this, "NosmoAndroid", setOf\(bundledApp.origin\)\)/);
+  assert.match(activity, /isMainFrame && bundledApp.owns\(sourceOrigin\)/);
+  assert.doesNotMatch(activity, /addJavascriptInterface/);
   assert.match(activity, /window\.__NOSMO_RECEIVE_NATIVE_SHARE__/);
-  assert.match(activity, /mateusz-furmanski-job-hub\.mateusz-furmanski\.chatgpt\.site/);
+  assert.match(activity, /webView.loadUrl\(bundledApp.startUrl\)/);
+  assert.doesNotMatch(activity, /chatgpt\.site/);
   assert.doesNotMatch(activity, /asia-job-hub/);
 });
 
@@ -75,7 +78,7 @@ test("parsing normalizes UK numbers and extracts job and contact fields locally"
 
 test("the web layer saves only confirmed shares and resolves duplicates explicitly", () => {
   assert.match(page, /__NOSMO_RECEIVE_NATIVE_SHARE__/);
-  assert.match(page, /NosmoAndroid\?: \{ ackShare/);
+  assert.match(page, /bridge\.postMessage\(id\)/);
   assert.match(page, /findNativeContactDuplicate/);
   assert.match(page, /findNativeJobDuplicate/);
   assert.match(page, /normaliseContactPhone\(payload\.phone\)/);
@@ -84,7 +87,7 @@ test("the web layer saves only confirmed shares and resolves duplicates explicit
   assert.match(page, /Discard/);
   assert.match(page, /className="native-share-conflict"/);
   assert.match(css, /V1\.0100: confirmed Android Share intake/);
-  assert.match(page, /NOSMO WORK · V1\.0105/);
+  assert.match(page, /NOSMO WORK · V1\.0218/);
 });
 
 test("Android Work Camera requests a full image only on deliberate image capture", async () => {
@@ -105,7 +108,15 @@ test("Android Work Camera requests a full image only on deliberate image capture
   assert.doesNotMatch(manifest, /android\.permission\.CAMERA|READ_MEDIA_IMAGES/);
 });
 test("native chooser rejects untrusted origins, overlapping requests and file URIs", () => {
-  assert.match(activity, /origin\?\.scheme != "https" \|\| origin\.host != APP_HOST \|\| pendingFiles != null/);
+  assert.match(activity, /!bundledApp.owns\(origin\) \|\| pendingFiles != null/);
   assert.match(activity, /filter \{ it\.scheme == "content" \}/);
   assert.match(activity, /File picker unavailable\./);
+});
+
+test("location permission is requested for the current Worker page and is never remembered by WebView", () => {
+  assert.match(manifest, /android.permission.ACCESS_COARSE_LOCATION/);
+  assert.doesNotMatch(manifest, /ACCESS_BACKGROUND_LOCATION/);
+  assert.match(activity, /!bundledApp.owns\(Uri.parse\(origin\)\)/);
+  assert.match(activity, /requestLocation.launch\(locationPermissions\)/);
+  assert.match(activity, /callback.invoke\(origin, true, false\)/);
 });

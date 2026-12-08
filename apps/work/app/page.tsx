@@ -11,6 +11,7 @@ import {
 import "./camera.css";
 import SiteEvidence from "./site-evidence";
 import SiteSafety from "./site-safety";
+import SiteDiary from "./site-diary";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -49,6 +50,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
+function acknowledgeNativeShare(id: string) {
+  const bridge = window.NosmoAndroid;
+  if (bridge?.postMessage) bridge.postMessage(id);
+  else bridge?.ackShare?.(id);
+}
+
 type Status = "New" | "To apply" | "Applied" | "Reply" | "Interview" | "Offer" | "Rejected" | "Closed";
 type Job = {
   id: number;
@@ -422,7 +429,7 @@ type NativeShareConflict = {
 declare global {
   interface Window {
     __NOSMO_RECEIVE_NATIVE_SHARE__?: (payload: NativeSharePayload) => void;
-    NosmoAndroid?: { ackShare: (id: string) => void };
+    NosmoAndroid?: { ackShare?: (id: string) => void; postMessage?: (id: string) => void };
   }
 }
 type AgencyPackItemKey = "references" | "right_to_work" | "address" | "cscs" | "certificates" | "id";
@@ -1346,6 +1353,7 @@ export default function Home() {
     [askNexusModal, setAskNexusModal] = useState(false),
     [workCameraModal, setWorkCameraModal] = useState(false),
     [siteSafetyModal, setSiteSafetyModal] = useState(false),
+    [siteDiaryModal, setSiteDiaryModal] = useState(false),
     [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
     [searchStep, setSearchStep] = useState<"criteria" | "found">("criteria"),
     [profileModal, setProfileModal] = useState(false),
@@ -1508,7 +1516,9 @@ export default function Home() {
     window.addEventListener("appinstalled", handleInstalled);
     standaloneQuery.addEventListener("change", handleDisplayMode);
 
-    if ("serviceWorker" in navigator) {
+    if (document.querySelector('meta[name="nosmo-android-bundle"]')) {
+      setPwaOfflineReady(true);
+    } else if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js", { scope: "/" })
         .then(() => navigator.serviceWorker.ready)
@@ -1637,7 +1647,7 @@ export default function Home() {
   }
   function acknowledgeNativeShare(id: string) {
     rememberNativeShareId(id);
-    window.NosmoAndroid?.ackShare(id);
+    acknowledgeNativeShare(id);
   }
   function recordNativeShare(payload: NativeSharePayload, action: "saved" | "updated" | "separate") {
     const source = nativeShareSource(payload);
@@ -1719,7 +1729,7 @@ export default function Home() {
   }
   function processNativeShare(payload: NativeSharePayload) {
     if (nativeShareWasProcessed(payload.id)) {
-      window.NosmoAndroid?.ackShare(payload.id);
+      acknowledgeNativeShare(payload.id);
       return;
     }
     if (payload.kind === "contact") {
@@ -3482,6 +3492,7 @@ export default function Home() {
                 </label>
                 <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={()=>setSiteDiaryModal(true)}><i className="nexus-command-icon"><CalendarDays/></i><span>Site Diary</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
@@ -3674,7 +3685,7 @@ export default function Home() {
                     </div>
                   </div>
                 </details>
-                <small className="settings-version">NOSMO WORK · V1.0105</small>
+                <small className="settings-version">NOSMO WORK · V1.0218</small>
               </section>
             </>
           )}
@@ -3935,6 +3946,14 @@ export default function Home() {
               </>}
               {globalSearchKind === "Tools & materials" && <div className="merchant-results">{[{name:"Screwfix",url:"https://www.screwfix.com/search?search="},{name:"Toolstation",url:"https://www.toolstation.com/search?q="},{name:"Wickes",url:"https://www.wickes.co.uk/search?text="}].map((merchant) => <article key={merchant.name}><Building2/><div><b>{merchant.name}</b><small>Check live price and availability</small></div><button onClick={() => openExternal(merchant.url + encodeURIComponent(query))}>Open <ExternalLink/></button></article>)}</div>}
             </div>}
+          </section>
+        </div>
+      )}
+      {siteDiaryModal && (
+        <div className="backdrop" onMouseDown={()=>setSiteDiaryModal(false)}>
+          <section className="work-camera-modal" onMouseDown={e=>e.stopPropagation()}>
+            <header><div><small>NOSMO SITE DIARY</small><h2>Daily work records</h2></div><button aria-label="Close Site Diary" onClick={()=>setSiteDiaryModal(false)}><X/></button></header>
+            <SiteDiary/>
           </section>
         </div>
       )}

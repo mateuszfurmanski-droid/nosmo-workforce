@@ -7,3 +7,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "NOSMOWork"
 include(":app")
+
+include(":agency")
+project(":agency").projectDir = file("../../agency/android-app")

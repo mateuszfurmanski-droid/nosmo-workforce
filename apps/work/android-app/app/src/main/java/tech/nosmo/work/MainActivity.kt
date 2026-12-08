@@ -1,8 +1,10 @@
 package tech.nosmo.work
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -10,10 +12,11 @@ import android.text.Html
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.JavascriptInterface
+import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
@@ -29,23 +32,39 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import java.io.File
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+import tech.nosmo.android.BundledWebApp
 
 class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var shareQueue: NativeShareQueue
+    private lateinit var bundledApp: BundledWebApp
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
+
+    private var pendingLocation: Pair<String, GeolocationPermissions.Callback>? = null
+    private val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    private val requestLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val (origin, callback) = pendingLocation ?: return@registerForActivityResult
+        pendingLocation = null
+        callback.invoke(origin, hasLocationPermission() && bundledApp.owns(webView.url?.let(Uri::parse)), false)
+    }
+
+    private fun hasLocationPermission() = locationPermissions.any {
+        ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+    }
 
     private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val callback = pendingFiles
@@ -83,6 +102,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         shareQueue = NativeShareQueue(this)
+        bundledApp = BundledWebApp(this, BuildConfig.WORK_WEB_HOST)
         pruneCameraCache()
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -90,19 +110,32 @@ class MainActivity : ComponentActivity() {
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = true
+            settings.setGeolocationEnabled(true)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
             }
-            addJavascriptInterface(AndroidBridge(), "NosmoAndroid")
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val uri = request.url
-                    return if (uri.host == APP_HOST && uri.scheme == "https") {
-                        false
-                    } else {
-                        openOutside(uri)
-                        true
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(this, "NosmoAndroid", setOf(bundledApp.origin)) { _, message, sourceOrigin, isMainFrame, _ ->
+                    val id = message.data
+                    if (isMainFrame && bundledApp.owns(sourceOrigin) && id != null &&
+                        shareQueue.peek()?.optString("id") == id
+                    ) {
+                        shareQueue.acknowledge(id)
+                        awaitingAckId = null
+                        postDelayed({ flushPendingShares() }, 400)
                     }
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    bundledApp.intercept(request)
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (bundledApp.owns(request.url)) return false
+                    if (request.isForMainFrame && request.hasGesture() &&
+                        request.url.scheme in setOf("https", "http", "mailto", "sms", "tel", "geo")
+                    ) openOutside(request.url)
+                    return true
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
@@ -110,17 +143,28 @@ class MainActivity : ComponentActivity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (Uri.parse(url).host == APP_HOST) flushPendingShares()
+                    if (bundledApp.owns(Uri.parse(url))) flushPendingShares()
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                    if (!bundledApp.owns(Uri.parse(origin)) || !bundledApp.owns(url?.let(Uri::parse)) || pendingLocation != null) {
+                        callback.invoke(origin, false, false)
+                    } else if (hasLocationPermission()) {
+                        callback.invoke(origin, true, false)
+                    } else {
+                        pendingLocation = origin to callback
+                        requestLocation.launch(locationPermissions)
+                    }
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView,
                     filePathCallback: ValueCallback<Array<Uri>>,
                     fileChooserParams: FileChooserParams,
                 ): Boolean {
                     val origin = webView.url?.let(Uri::parse)
-                    if (origin?.scheme != "https" || origin.host != APP_HOST || pendingFiles != null) {
+                    if (!bundledApp.owns(origin) || pendingFiles != null) {
                         filePathCallback.onReceiveValue(null)
                         return true
                     }
@@ -396,7 +440,7 @@ class MainActivity : ComponentActivity() {
         showingWeb = true
         (webView.parent as? ViewGroup)?.removeView(webView)
         setContentView(withSystemBarInsets(webView))
-        if (webView.url == null) webView.loadUrl(APP_URL) else flushPendingShares()
+        if (webView.url == null) webView.loadUrl(bundledApp.startUrl) else flushPendingShares()
     }
 
     private fun withSystemBarInsets(content: View): FrameLayout {
@@ -421,12 +465,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun flushPendingShares() {
-        if (!showingWeb || awaitingAckId != null || webView.url?.let { Uri.parse(it).host } != APP_HOST) return
+        if (!showingWeb || awaitingAckId != null || !bundledApp.owns(webView.url?.let(Uri::parse)) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        ) return
         val item = shareQueue.peek() ?: return
         val id = item.optString("id")
         val script = """
             (function () {
-              if (typeof window.__NOSMO_RECEIVE_NATIVE_SHARE__ !== "function") return "waiting";
+              if (typeof window.NosmoAndroid?.postMessage !== "function" ||
+                  typeof window.__NOSMO_RECEIVE_NATIVE_SHARE__ !== "function") return "waiting";
               window.__NOSMO_RECEIVE_NATIVE_SHARE__(${item});
               return "sent";
             })();
@@ -496,24 +543,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    inner class AndroidBridge {
-        @JavascriptInterface
-        fun ackShare(id: String) {
-            runOnUiThread {
-                shareQueue.acknowledge(id)
-                if (awaitingAckId == id) awaitingAckId = null
-                webView.postDelayed({ flushPendingShares() }, 400)
-            }
-        }
-    }
-
     override fun onDestroy() {
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null
         pendingCameraFile?.delete()
         pendingCameraFile = null
         pendingCameraUri = null
-        webView.removeJavascriptInterface("NosmoAndroid")
+        pendingLocation?.let { (origin, callback) -> callback.invoke(origin, false, false) }
+        pendingLocation = null
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.removeWebMessageListener(webView, "NosmoAndroid")
+        }
         webView.stopLoading()
         webView.destroy()
         super.onDestroy()
@@ -522,8 +562,6 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val APP_HOST = "mateusz-furmanski-job-hub.mateusz-furmanski.chatgpt.site"
-        private const val APP_URL = "https://$APP_HOST"
         private const val MAX_SHARED_TEXT = 24_000
     }
 }

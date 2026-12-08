@@ -1,11 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import JSZip from "jszip";
+import SitePhotoViewer from "./site-photo-viewer";
+import PhotoMarkup from "./site-photo-markup";
 import {downloadSiteReport,renderSiteReport,reportPhoto,type ReportItem} from "./site-report";
 
 type Evidence = {
   id: string; site: string; object: string; note: string;
   recordedAt: string; originalName: string; photo: Blob;
+  annotatedPhoto?: Blob; annotationUpdatedAt?: string;
   category?: "progress" | "before" | "after" | "defect" | "delivery";
   location?: { latitude: number; longitude: number; accuracy: number; measuredAt: string };
 };
@@ -42,6 +45,15 @@ function listEvidence() {
 function storeEvidence(record: Evidence) {
   return transact<IDBValidKey>("readwrite", store => store.add(record));
 }
+function saveAnnotation(id:string,copy:Blob) {
+  return transact<Evidence>("readwrite",store=>{
+    const request=store.get(id);
+    const tx=store.transaction;
+    // Resolve only when both reading and writing the same record have committed.
+    request.onsuccess=()=>{if(!request.result){tx.abort();return;}store.put({...request.result,annotatedPhoto:copy,annotationUpdatedAt:new Date().toISOString()});};
+    return request;
+  });
+}
 function deleteEvidence(id: string) {
   return transact<undefined>("readwrite", store => store.delete(id));
 }
@@ -76,6 +88,12 @@ export default function SiteEvidence() {
   const locationRequest = useRef(0);
   const [records, setRecords] = useState<Evidence[]>([]);
   const [filter, setFilter] = useState("");
+  const [categoryFilter,setCategoryFilter]=useState("");
+  const [objectFilter,setObjectFilter]=useState("");
+  const [viewing,setViewing]=useState<string|null>(null);
+  const [marking,setMarking]=useState<string|null>(null);
+  const [beforeId,setBeforeId]=useState("");
+  const [afterId,setAfterId]=useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
@@ -121,6 +139,12 @@ export default function SiteEvidence() {
     } catch { setError("Photo not saved. Check local storage and retry."); }
     finally { pending.current = false; setBusy(false); }
   }
+  async function annotate(id:string,copy:Blob) {
+    if(pending.current)throw new Error("Another operation is pending");
+    pending.current=true;setBusy(true);
+    try{await saveAnnotation(id,copy);setRecords(await listEvidence());setMarking(null);setMessage("Annotated copy saved locally. Original unchanged.");}
+    finally{pending.current=false;setBusy(false);}
+  }
   async function remove(id: string) {
     if (pending.current || !window.confirm("Delete this local photo permanently?")) return;
     pending.current = true; setBusy(true); setError(""); setMessage("");
@@ -131,9 +155,12 @@ export default function SiteEvidence() {
     } catch { setError("Photo could not be deleted."); }
     finally { pending.current = false; setBusy(false); }
   }
-  const filtered = records.filter(row => !filter || row.site === filter).sort((a,b)=>b.recordedAt.localeCompare(a.recordedAt));
+  const filtered = records.filter(row => (!filter || row.site === filter) && (!categoryFilter || (row.category??"progress")===categoryFilter) && (!objectFilter.trim() || row.object.toLocaleLowerCase().includes(objectFilter.trim().toLocaleLowerCase()))).sort((a,b)=>b.recordedAt.localeCompare(a.recordedAt));
+  const before = records.find(row=>row.id===beforeId && row.category==="before" && row.object.trim());
+  const afterChoices = before ? records.filter(row=>row.category==="after" && row.site===before.site && row.object===before.object && row.recordedAt>=before.recordedAt) : [];
+  const after = afterChoices.find(row=>row.id===afterId);
   function exportRegister() {
-    const payload = {schema:"nosmo.site-evidence-register.v1",exportedAt:new Date().toISOString(),records:filtered.map(({photo,...metadata})=>({...metadata,bytes:photo.size,mimeType:photo.type}))};
+    const payload = {schema:"nosmo.site-evidence-register.v1",exportedAt:new Date().toISOString(),records:filtered.map(({photo,annotatedPhoto,annotationUpdatedAt,...metadata})=>({...metadata,bytes:photo.size,mimeType:photo.type}))};
     const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
     const a=document.createElement("a"); a.href=url; a.download="nosmo-site-evidence-register.json"; document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
@@ -142,11 +169,13 @@ export default function SiteEvidence() {
     pending.current = true; setBusy(true); setError(""); setMessage("");
     try {
       const zip = new JSZip();
-      const manifest = filtered.map(({photo,...metadata})=>{
+      const manifest = filtered.map(({photo,annotatedPhoto,annotationUpdatedAt,...metadata})=>{
         const extension = photo.type === "image/png" ? "png" : photo.type === "image/jpeg" ? "jpg" : photo.type === "image/webp" ? "webp" : "bin";
         const path = "photos/"+metadata.id+"."+extension;
         zip.file(path,photo);
-        return {...metadata,path,bytes:photo.size,mimeType:photo.type};
+        const annotationPath=annotatedPhoto?"annotations/"+metadata.id+".png":undefined;
+        if(annotationPath&&annotatedPhoto)zip.file(annotationPath,annotatedPhoto);
+        return {...metadata,path,bytes:photo.size,mimeType:photo.type,...(annotationPath?{annotationPath,annotationUpdatedAt}: {})};
       });
       zip.file("manifest.json",JSON.stringify({schema:"nosmo.site-evidence-pack.v1",exportedAt:new Date().toISOString(),records:manifest},null,2));
       const blob=await zip.generateAsync({type:"blob"});
@@ -165,7 +194,8 @@ export default function SiteEvidence() {
         const fields:ReportItem["fields"]=[["Site",row.site],["Object / location",row.object || "Not specified"],["Category",row.category ?? "progress"],["Recorded",row.recordedAt],["Notes",row.note || "None"],["Evidence ID",row.id]];
         if(row.location) fields.push(["GPS at tagging",row.location.latitude+", "+row.location.longitude+" (accuracy "+Math.round(row.location.accuracy)+" m; "+row.location.measuredAt+")"]);
         let image:string|undefined;
-        try { image=await reportPhoto(row.photo); } catch {fields.push(["Image","Preview unavailable; original retained in the evidence pack."]);}
+        if(row.annotatedPhoto)fields.push(["Image","Annotated copy — original retained separately"]);
+        try { image=await reportPhoto(row.annotatedPhoto??row.photo); } catch {fields.push(["Image","Preview unavailable; original retained in the evidence pack."]);}
         items.push({heading:row.object || row.site,fields,image});
       }
       downloadSiteReport(renderSiteReport("Site photo report","Selected records, as recorded on this device. GPS, if included, is location at tagging, not independently verified capture location. Images are previews; use the ZIP for originals.",items,new Date().toISOString()),"nosmo-site-photo-report.html");
@@ -192,16 +222,31 @@ export default function SiteEvidence() {
     {error && <p role="alert">{error}</p>}
     <h3>Site gallery ({records.length})</h3>
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
+    <label style={fieldStyle}>Filter by photo type<select style={inputStyle} value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All photo types</option>{["progress","before","after","defect","delivery"].map(value=><option key={value}>{value}</option>)}</select></label>
+    <label style={fieldStyle}>Find object / location<input style={inputStyle} value={objectFilter} onChange={e=>setObjectFilter(e.target.value)}/></label>
+    <details style={{marginTop:12,border:"1px solid var(--line)",padding:8}}>
+      <summary>Compare before / after</summary>
+      <p>Choose a before photo with an object reference, then a later after photo for exactly the same site and object. This is a manual comparison, not verification of completed work.</p>
+      <label style={fieldStyle}>Before photo<select style={inputStyle} value={beforeId} onChange={e=>{setBeforeId(e.target.value);setAfterId("");}}><option value="">Choose before photo</option>{records.filter(row=>row.category==="before"&&row.object.trim()).map(row=><option key={row.id} value={row.id}>{row.site} / {row.object} / {new Date(row.recordedAt).toLocaleString()}</option>)}</select></label>
+      <label style={fieldStyle}>After photo<select style={inputStyle} disabled={!before} value={afterId} onChange={e=>setAfterId(e.target.value)}><option value="">Choose after photo</option>{afterChoices.map(row=><option key={row.id} value={row.id}>{new Date(row.recordedAt).toLocaleString()} / {row.originalName}</option>)}</select></label>
+      {before && !afterChoices.length && <p>No later after photo with the same site and object reference.</p>}
+      {before&&after&&<div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:8}}><div><strong>Before</strong><Photo blob={before.photo} alt="Before work"/><small>{new Date(before.recordedAt).toLocaleString()}</small></div><div><strong>After</strong><Photo blob={after.photo} alt="After work"/><small>{new Date(after.recordedAt).toLocaleString()}</small></div></div>}
+    </details>
     <button type="button" disabled={!filtered.length || busy} onClick={exportRegister}>Export register (JSON, metadata only)</button>
     <button type="button" disabled={!filtered.length || busy} onClick={exportPack}>Export photos and register (ZIP)</button>
     <button type="button" disabled={!filtered.length || busy} onClick={exportReport}>Printable photo report / Save as PDF</button>
     {ready && !filtered.length && <p>No saved photos for this selection.</p>}
     {filtered.map(row=><article key={row.id} style={{marginTop:12,padding:10,border:"1px solid var(--line)",borderRadius:8,overflowWrap:"anywhere"}}>
-      <Photo blob={row.photo} alt={row.object || row.site}/>
+      <button type="button" aria-label={"Inspect photo: "+(row.object||row.site)} onClick={()=>setViewing(row.id)} style={{display:"block",width:"100%",background:"transparent",padding:0,border:0}}><Photo blob={row.photo} alt={row.object || row.site}/></button>
+      {viewing===row.id&&<SitePhotoViewer key={row.id} blob={row.photo} alt={row.object||row.site} onClose={()=>setViewing(null)}/>}
+      {marking===row.id&&<PhotoMarkup key={row.id} blob={row.photo} onSave={copy=>annotate(row.id,copy)} onClose={()=>setMarking(null)}/>}
+      {row.annotatedPhoto&&<div><small>Annotated copy</small><Photo blob={row.annotatedPhoto} alt="Annotated copy"/></div>}
       <strong>{row.site}</strong>{row.object && <p>{row.object}</p>}
       <p>Recorded: {new Date(row.recordedAt).toLocaleString()} · {row.category ?? "progress"}</p>{row.location && <p>GPS at tagging: {row.location.latitude.toFixed(5)}, {row.location.longitude.toFixed(5)} (±{Math.round(row.location.accuracy)} m)</p>}{row.note && <p>{row.note}</p>}
       <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
         <button type="button" onClick={()=>download(row)}>Download original</button>
+        <button type="button" disabled={busy||marking===row.id} onClick={()=>{if(!row.annotatedPhoto||window.confirm("Replace existing annotated copy? The original remains unchanged.")){setViewing(null);setMarking(row.id);}}}>Annotate photo</button>
+        {row.annotatedPhoto&&<button type="button" onClick={()=>download({...row,photo:row.annotatedPhoto!,originalName:"annotated-"+row.id+".png"})}>Download annotated copy</button>}
         <button type="button" disabled={busy} onClick={()=>remove(row.id)}>Delete</button>
       </div>
     </article>)}

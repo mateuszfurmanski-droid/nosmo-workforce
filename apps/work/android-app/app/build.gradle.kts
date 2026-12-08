@@ -3,18 +3,27 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val workWebHost = providers.gradleProperty("nosmoWorkWebHost").orElse("work.android.nosmo.invalid")
+require(workWebHost.get().matches(Regex("[a-z0-9]+(?:[.-][a-z0-9]+)+"))) { "Use an HTTPS host without scheme, port or path." }
+
 android {
     namespace = "tech.nosmo.work"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "tech.nosmo.work"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 10104
-        versionName = "1.0104"
+        targetSdk = 36
+        versionCode = 10218
+        versionName = "1.0218"
+        buildConfigField("String", "WORK_WEB_HOST", "\"${workWebHost.get()}\"")
     }
 
+    buildFeatures { buildConfig = true }
+    sourceSets.named("main") {
+        java.srcDir(rootProject.file("../../../packages/shared/android/src/main/kotlin"))
+        assets.srcDir(layout.buildDirectory.dir("generated/bundledAssets"))
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -27,6 +36,16 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+val bundleWorkWeb by tasks.registering(Exec::class) {
+    val assetsDir = layout.buildDirectory.dir("generated/bundledAssets")
+    outputs.dir(assetsDir)
+    // The verified web build owns its cache and must always reflect this checkout.
+    outputs.upToDateWhen { false }
+    doFirst { delete(assetsDir) }
+    commandLine("bash", "package-web-assets.sh", assetsDir.get().asFile.absolutePath)
+}
+tasks.named("preBuild") { dependsOn(bundleWorkWeb) }
 
 dependencies {
     implementation("androidx.activity:activity-ktx:1.10.0")
