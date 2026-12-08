@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { parseAvailabilityDate } from "./availability-date";
 
 type Sql = ReturnType<typeof neon>;
 type JsonRecord = Record<string, unknown>;
@@ -110,11 +111,6 @@ function availabilityLabel(status: AvailabilityStatus, availableFrom: string | n
   if (status === "available") return "Available";
   if (status === "busy") return "Busy";
   return availableFrom ? `Ready on ${availableFrom}` : "Ready on date";
-}
-
-function safeDate(value: unknown): string | null {
-  const date = clean(value, 10);
-  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
 }
 
 function parseStatus(value: unknown): AvailabilityStatus {
@@ -273,14 +269,14 @@ async function getStatus(request: Request): Promise<Response> {
 }
 
 async function updateStatus(request: Request): Promise<Response> {
-  const sql = getSql();
   const identity = requireIdentity(request);
   const body = asRecord(await request.json().catch(() => null));
   const status = parseStatus(body.status);
-  const availableFrom = status === "ready_on_date" ? safeDate(body.availableFrom) : null;
+  const availableFrom = status === "ready_on_date" ? parseAvailabilityDate(body.availableFrom) : null;
   if (status === "ready_on_date" && !availableFrom) {
     throw new WorkerHttpError(400, "NEXUS_AVAILABILITY_DATE_REQUIRED");
   }
+  const sql = getSql();
   const worker = await ensureWorker(sql, identity, body);
   const existingRows = await sql`
     SELECT record_json AS "record"
