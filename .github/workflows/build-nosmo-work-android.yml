@@ -118,16 +118,33 @@ jobs:
             exit 1
           fi
 
+          export ANDROID_USER_HOME="$RUNNER_TEMP/nosmo-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "$image"
-          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name nosmo-pilot --package "$image" --force
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name nosmo-pilot \
+            --package "$image" --device pixel_7 --path "$ANDROID_AVD_HOME/nosmo-pilot.avd" < /dev/null
+          emulator="$ANDROID_HOME/emulator/emulator"
+          avds=$("$emulator" -list-avds)
+          if ! grep -Fxq nosmo-pilot <<< "$avds"; then
+            echo 'The Android emulator cannot find the pilot AVD it just created.' >&2
+            exit 1
+          fi
+
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb start-server
           log="$RUNNER_TEMP/nosmo-emulator.log"
-          "$ANDROID_HOME/emulator/emulator" -avd nosmo-pilot -port 5554 -accel on \
+          "$emulator" -avd nosmo-pilot -port 5554 -accel on \
             -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          if ! kill -0 "$emulator_pid" 2>/dev/null; then
+            tail -50 "$log"
+            exit 1
+          fi
           if ! python3 .github/scripts/android-pilot-offline-smoke.py emulator-5554 \
             apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
             apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk; then
