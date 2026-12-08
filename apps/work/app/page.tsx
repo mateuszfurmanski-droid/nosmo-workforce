@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import jobSeed from "./job-seed.json";
 import { isDirectVacancyUrl } from "./job-link";
 import { parseWorkerInviteToken, readWorkerInvite } from "./worker-invite";
 import {
@@ -888,129 +887,6 @@ const liveSearches = [
   { label: "Painter / decorator", url: "https://uk.indeed.com/jobs?q=painter+decorator&l=Leeds%2C+West+Yorkshire" },
   { label: "Delivery / van driver", url: "https://uk.indeed.com/jobs?q=delivery+van+driver&l=Leeds%2C+West+Yorkshire" },
 ];
-const legacySeed: Job[] = [
-  {
-    id: 1,
-    company: "Premier Inn Huddersfield Central",
-    role: "Housekeeping Team Member",
-    area: "Huddersfield",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Short morning shifts",
-    contact: "Whitbread careers portal",
-    phone: "",
-    whatsapp: false,
-    note: "CV: Housekeeping",
-    category: "HOTEL / HOUSEKEEPING",
-    distance: "Approx. 2 mi",
-    transport: "HIGH",
-    travelTime: "20–30 min",
-    cv: "07 — HOTEL HOUSEKEEPING",
-    method: "Manual careers portal",
-    applicationLink: "https://www.whitbreadcareers.com/",
-    source: "Local Jobs sheet",
-  },
-  {
-    id: 2,
-    company: "Myton Food Group / Morrisons",
-    role: "Production Operative - Warehouse / Despatch Nights",
-    area: "Farmers Boy Manufacturing, Huddersfield",
-    status: "To apply",
-    date: "27 Aug",
-    shift: "22:00–06:00",
-    contact: "Morrisons careers portal",
-    phone: "",
-    whatsapp: false,
-    note: "Morrisons confirmed formal applications must use careers site.",
-    category: "WAREHOUSE",
-    distance: "Approx. 2.5–3 mi",
-    transport: "HIGH to MEDIUM",
-    travelTime: "25–40 min",
-    days: "5 days out of 7",
-    contract: "Fixed-term, full-time",
-    cv: "02 — WAREHOUSE",
-    method: "Apply on Morrisons careers site",
-    applicationLink:
-      "https://www.morrisons.jobs/jobs/production-operative-warehouse-in-bradford.26421",
-    replyLink: "https://www.morrisons.jobs/",
-    source: "Local Jobs sheet",
-  },
-  {
-    id: 3,
-    company: "Huddersfield Teaching Hospitals",
-    role: "Catering Assistant",
-    area: "Huddersfield",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Part-time / flexible",
-    contact: "NHS Jobs / Trac",
-    phone: "",
-    whatsapp: false,
-    note: "CV: Kitchen & Catering",
-  },
-  {
-    id: 4,
-    company: "Carlton Bolling",
-    role: "General Kitchen Assistant",
-    area: "BD3",
-    status: "Applied",
-    date: "27 Aug",
-    shift: "Part-time / term-time",
-    contact: "School recruitment",
-    phone: "",
-    whatsapp: false,
-  },
-  {
-    id: 5,
-    company: "Mitie",
-    role: "Cleaner · Ref 102125",
-    area: "Undercliffe Health Care Centre, HD3 4RA",
-    status: "Reply",
-    date: "27 Aug",
-    shift: "Part-time",
-    contact: "Mitie careers",
-    phone: "",
-    whatsapp: false,
-    note: "Email reply: application must be completed through Mitie Careers.",
-    category: "CLEANING",
-    distance: "Approx. 0.5–1 mi",
-    transport: "HIGH",
-    travelTime: "10–20 min",
-    pay: "£12.71/h",
-    cv: "01 — CLEANING",
-    method: "Manual careers portal",
-    applicationLink: "https://careers.mitie.com/",
-    replyLink: "https://careers.mitie.com/",
-    source: "Email reply",
-  },
-  {
-    id: 6,
-    company: "Hollins Hall Hotel",
-    role: "Housekeeping / Breakfast",
-    area: "Baildon",
-    status: "To apply",
-    date: "Today",
-    shift: "Early shifts",
-    contact: "Hotel reception",
-    phone: "",
-    whatsapp: true,
-  },
-  {
-    id: 7,
-    company: "SBFM",
-    role: "Cleaner",
-    area: "Huddersfield",
-    status: "To apply",
-    date: "Today",
-    shift: "Morning",
-    contact: "Recruitment team",
-    phone: "",
-    whatsapp: false,
-  },
-];
-void legacySeed;
-const seed = jobSeed as Job[];
-const JOBS_SEED_VERSION = "mateusz-leeds-jobs-v1";
 const tone: Record<Status, string> = {
   New: "pill grey",
   "To apply": "pill grey",
@@ -1044,13 +920,13 @@ function inferCvJobTypes(text: string) {
   return [...new Set(found.length ? found : ["Site joiner", "Carpenter", "Shopfitter", "Working foreman", "Joinery supervisor", "Painter & decorator", "Sales representative", "Delivery driver"] )];
 }
 const defaultProfile: Profile = {
-  name: "NOSMO Worker",
+  name: "",
   email: "",
   applicationEmail: "",
   availableFrom: "",
-  travel: "Full UK driving licence · Leeds",
-  preferredWork: "Full-time · contract · permanent",
-  preferredShifts: "Flexible hours · local or travelling roles",
+  travel: "",
+  preferredWork: "",
+  preferredShifts: "",
 };
 const PROFILE_PHOTO_KEY = "nosmo-worker-profile-photo";
 const THEME_PRESETS: Array<{ id: ThemePreset; label: string; description: Record<AppLanguage, string> }> = [
@@ -1085,7 +961,7 @@ const UI_TEXT = {
     cvDatabase: "CVs + job database",
     savedAutomatically: "Saved automatically",
     downloadJobs: "Download local Jobs sheet",
-    restoreData: "Restore original data",
+    restoreData: "Clear saved jobs",
     settingsTitle: "Settings",
     settingsIntro: "Keep NOSMO Work simple, local and private.",
     preferences: "Preferences",
@@ -1132,7 +1008,7 @@ const UI_TEXT = {
     cvDatabase: "CV i baza ofert pracy",
     savedAutomatically: "Zapisywane automatycznie",
     downloadJobs: "Pobierz lokalny arkusz ofert",
-    restoreData: "Przywróć dane początkowe",
+    restoreData: "Wyczyść zapisane oferty",
     settingsTitle: "Ustawienia",
     settingsIntro: "NOSMO Work pozostaje prosty, lokalny i prywatny.",
     preferences: "Preferencje",
@@ -1335,7 +1211,7 @@ function parseJobsCsv(text: string): Job[] {
 }
 export default function Home() {
   const [active, setActive] = useState("Worker Card"),
-    [jobs, setJobs] = useState<Job[]>(seed),
+    [jobs, setJobs] = useState<Job[]>([]),
     [query, setQuery] = useState(""),
     [jobsFilterQuery, setJobsFilterQuery] = useState(""),
     [jobSearchCriteria, setJobSearchCriteria] = useState<JobSearchCriteria>(DEFAULT_JOB_SEARCH_CRITERIA),
@@ -1364,7 +1240,6 @@ export default function Home() {
     [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [siteDiaryModal, setSiteDiaryModal] = useState(false),
     [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
-    [searchStep, setSearchStep] = useState<"criteria" | "found">("criteria"),
     [profileModal, setProfileModal] = useState(false),
     [selected, setSelected] = useState<Job | null>(null),
     [profile, setProfile] = useState<Profile>(defaultProfile),
@@ -1417,8 +1292,8 @@ export default function Home() {
     [agencyPackSelections, setAgencyPackSelections] = useState<AgencyPackItemKey[]>([]),
     [agencyPackContactId, setAgencyPackContactId] = useState(""),
     [agencyPackDetails, setAgencyPackDetails] = useState<AgencyPackDetails>({
-      referenceOne: "Daniel Pelc - Site Manager, previous project",
-      referenceTwo: "Big Red Construction - final handover project",
+      referenceOne: "",
+      referenceTwo: "",
       address: "",
       shareCode: "",
       shareCodeExpiry: "",
@@ -2017,21 +1892,17 @@ function acknowledgeNativeShare(id: string) {
   }
   useEffect(() => {
     (async () => {
-      if (localStorage.getItem("mateusz-jobs-seed-version") !== JOBS_SEED_VERSION) {
-        setJobs(seed);
-        localStorage.setItem("mateusz-jobs-seed-version", JOBS_SEED_VERSION);
-        setReady(true);
-        return;
+      let savedJobs: Job[] | undefined;
+      try {
+        const cached: unknown = JSON.parse(localStorage.getItem("mateusz-job-hub") || "null");
+        if (Array.isArray(cached)) savedJobs = cached;
+      } catch {}
+      if (!savedJobs) {
+        savedJobs = await readLocalFile("Jobs.csv")
+          .then(async (sheet) => sheet ? parseJobsCsv(await sheet.text()) : undefined)
+          .catch(() => undefined);
       }
-      const sheet = await readLocalFile("Jobs.csv").catch(() => undefined);
-      if (sheet) {
-        setJobs(parseJobsCsv(await sheet.text()));
-      } else {
-        const cached = localStorage.getItem("mateusz-job-hub");
-        if (cached) {
-          try { setJobs(JSON.parse(cached)); } catch {}
-        }
-      }
+      if (savedJobs) setJobs(savedJobs);
       setReady(true);
     })();
   }, []);
@@ -2158,11 +2029,6 @@ function acknowledgeNativeShare(id: string) {
     const savedAlerts = localStorage.getItem("mateusz-alerts") !== "off";
     const savedShowWhatsapp = localStorage.getItem("mateusz-whatsapp") !== "off";
     const a = localStorage.getItem("mateusz-availability");
-    if (localStorage.getItem("mateusz-location-version") !== "leeds-v1") {
-      savedProfile = defaultProfile;
-      localStorage.setItem("mateusz-job-profile", JSON.stringify(defaultProfile));
-      localStorage.setItem("mateusz-location-version", "leeds-v1");
-    }
     queueMicrotask(() => {
       if (savedProfile) setProfile(savedProfile);
       setAlerts(savedAlerts);
@@ -2375,8 +2241,15 @@ function acknowledgeNativeShare(id: string) {
     window.setTimeout(() => document.getElementById(requestedKind === "Work" ? "jobs-live-search" : "work-search-results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }
   async function shareWorkCard() {
-    const text = `${profile.name}\nAvailability: ${availability === "red" ? "Busy" : availability === "yellow" ? `Ready on ${displayDate}` : "Available"}\nRoles: Site joiner, working foreman, sales, painter, delivery driver\nLocation: Leeds, West Yorkshire\nWork preferences: ${profile.preferredWork}\nTravel: ${profile.travel}`;
-    if (navigator.share) await navigator.share({ title: `${profile.name} - NOSMO Work Card`, text });
+    const status = availability === "red" ? "Busy" : availability === "yellow" ? `Ready on ${displayDate}` : "Available";
+    const text = [
+      profile.name || "NOSMO Worker",
+      `Availability: ${status}`,
+      selectedJobTypes.length ? `Preferred roles: ${selectedJobTypes.join(", ")}` : "",
+      profile.preferredWork ? `Work preferences: ${profile.preferredWork}` : "",
+      profile.travel ? `Travel: ${profile.travel}` : "",
+    ].filter(Boolean).join("\n");
+    if (navigator.share) await navigator.share({ title: `${profile.name || "NOSMO Worker"} - NOSMO Work Card`, text });
     else await navigator.clipboard.writeText(text);
   }
   async function workerApi<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -2720,16 +2593,6 @@ function acknowledgeNativeShare(id: string) {
     const workbook = await readLocalFile("NOSMO-Work-Contacts.xlsx").catch(() => undefined);
     downloadFile(workbook || await makeContactsWorkbook(workContacts));
   }
-  const discovered: Job[] = seed.slice(0, 3);
-  function addDiscovered() {
-    setJobs((v) => [
-      ...discovered.filter(
-        (n) => !v.some((j) => j.company === n.company && j.role === n.role),
-      ),
-      ...v,
-    ]);
-    setSearchStep("found");
-  }
   async function runAutopilot() {
     setAutopilotStep("running");
     setAutopilotError("");
@@ -2981,7 +2844,6 @@ function acknowledgeNativeShare(id: string) {
     : availability === "yellow"
       ? `Ready on ${displayDate}`
       : "Available";
-  const localFolder = `${profile.name || "Worker"} - Work`;
   const smartDocumentIds = new Set(smartDocuments.map((document) => document.id));
   const standaloneCvs = dynamicCvs.filter((cv) => !smartDocumentIds.has(cv.id));
   const documentCounts: Record<DocumentCategory, number> = {
@@ -3406,12 +3268,9 @@ function acknowledgeNativeShare(id: string) {
                     />
                   </label>
                   <div>
-                    <h2>{profile.name}</h2>
-                    <p>Joinery · Sales · Painter · Delivery</p>
-                    <small>
-                      <MapPin />
-                      Leeds, West Yorkshire · Full UK driving licence
-                    </small>
+                    <h2>{profile.name || "NOSMO Worker"}</h2>
+                    {selectedJobTypes.length > 0 && <p>{selectedJobTypes.join(" · ")}</p>}
+                    {profile.travel && <small><MapPin />{profile.travel}</small>}
                   </div>
                   <div className="profile-actions">
                     <button onClick={() => setProfileModal(true)}>Edit</button>
@@ -3524,11 +3383,6 @@ function acknowledgeNativeShare(id: string) {
                       <b>{x[1]}</b>
                     </label>
                   ))}
-                  </div>
-                  <div className="work-card-columns">
-                  <article><small>RECENT PROJECTS</small><h3>Tesco national refurbishment programme</h3><p>Site Joiner · Dormy / Optimal FM · 2026</p><h3>Seven-storey residential development</h3><p>Finishing, snagging and final handover · Big Red Construction · 2025</p></article>
-                  <article><small>SKILLS</small><div className="work-tags"><span>2nd Fix</span><span>Fire Doors</span><span>Fit-out</span><span>Snagging</span><span>Drawings</span><span>Working foreman</span></div><small>LICENCES & TICKETS</small><p>CSCS Skilled Worker · SMSTS · Full UK driving licence</p></article>
-                  <article><small>REFERENCES & NOTES</small><h3>Daniel Pelc</h3><p>Site Manager · previous project · Ready</p><h3>Big Red Construction</h3><p>Final handover project · Available on request</p><p>Employer and agency notes remain private until the worker chooses to share them.</p></article>
                   </div>
                 </details>
               </section>
@@ -3756,8 +3610,9 @@ function acknowledgeNativeShare(id: string) {
                       <button
                         className="settings-restore"
                         onClick={() => {
-                          localStorage.removeItem("mateusz-job-hub");
-                          setJobs(seed);
+                          if (!window.confirm("Clear all saved jobs on this device?")) return;
+                          localStorage.setItem("mateusz-job-hub", "[]");
+                          setJobs([]);
                         }}
                       ><Trash2/>{ui.restoreData}</button>
                     </div>
@@ -4094,168 +3949,128 @@ function acknowledgeNativeShare(id: string) {
                 <small>CHATGPT JOB FINDER</small>
                 <h2>Search for {profile.name || "this worker"}</h2>
               </div>
-              <button onClick={() => setSearchModal(false)}>
-                <X />
-              </button>
-            </header>
-            {searchStep === "criteria" ? (
-              <>
-                <div className="chat-bubble">
-                  Tell me what work fits today. I will use the same criteria as
-                  yesterday and avoid duplicates already in the local Jobs sheet.
-                </div>
-                <div className="criteria">
-                  <label>
-                    <span>
-                      Maximum distance from Leeds <b>15 miles</b>
-                    </span>
-                    <input type="range" min="1" max="30" defaultValue="15" />
-                  </label>
-                  <label>
-                    <span>
-                      Maximum travel time <b>60 min</b>
-                    </span>
-                    <input
-                      type="range"
-                      min="15"
-                      max="120"
-                      step="5"
-                      defaultValue="60"
-                    />
-                  </label>
-                  <div className="job-types-filter">
-                    <span>
-                      Job types
-                      <b>{selectedJobTypes.length} selected</b>
-                    </span>
-                    <small className="auto-cv-note">
-                      <Check /> Selected automatically from {dynamicCvs.length} uploaded CV{dynamicCvs.length === 1 ? "" : "s"}
-                    </small>
-                    <div className="type-actions">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedJobTypes([...jobTypeOptions])}
-                      >
-                        Select all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedJobTypes([])}
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                    <section>
-                      {jobTypeOptions.map((x) => (
-                        <label key={x}>
-                          <input
-                            type="checkbox"
-                            checked={selectedJobTypes.includes(x)}
-                            onChange={(e) =>
-                              setSelectedJobTypes((current) =>
-                                e.target.checked
-                                  ? [...current, x]
-                                  : current.filter((item) => item !== x),
-                              )
-                            }
-                          />
-                          {x}
-                        </label>
-                      ))}
-                    </section>
-                  </div>
-                  <div>
-                    <span>Working hours</span>
-                    <section>
-                      {["Short mornings", "Day", "Evening", "Night"].map(
-                        (x) => (
-                          <label key={x}>
-                            <input
-                              type="checkbox"
-                              defaultChecked={x !== "Day"}
-                            />
-                            {x}
-                          </label>
-                        ),
-                      )}
-                    </section>
-                  </div>
-                  <label>
-                    <span>
-                      Minimum pay <b>£12.21/h</b>
-                    </span>
-                    <input
-                      type="range"
-                      min="10"
-                      max="20"
-                      step=".25"
-                      defaultValue="12.25"
-                    />
-                  </label>
-                  <div className="criteria-flags">
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      Public transport possible
-                    </label>
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      No experience / training offered
-                    </label>
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      Part-time or flexible preferred
-                    </label>
-                  </div>
-                </div>
-                <button
-                  className="primary search-now"
-                  onClick={() => openExternal("https://uk.indeed.com/jobs?q=joiner+OR+carpenter+OR+painter+OR+decorator+OR+trade+counter+sales+OR+delivery+driver&l=Leeds%2C+West+Yorkshire")}
-                >
-                  <Search />
-                  Open live searches
-                </button>
-                <p className="integration-note">
-                  Opens current Leeds searches in your browser. Results are not
-                  added automatically; use Add job after checking the vacancy.
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="chat-bubble success">
-                  <Check />I found {discovered.length} matching jobs. They are
-                  already in the app and saved in {localFolder}.
-                </div>
-                <div className="found-list">
-                  {discovered.map((j) => (
-                    <article key={j.id}>
-                      <Logo name={j.company} />
-                      <div>
-                        <b>{j.role}</b>
-                        <small>
-                          {j.company} · {j.distance} · {j.pay}
-                        </small>
-                      </div>
-                      <span className="pill green">{j.transport}</span>
-                    </article>
-                  ))}
-                </div>
-                <div className="search-actions">
-                  <button onClick={() => setSearchStep("criteria")}>
-                    Change filters
+          <button onClick={() => setSearchModal(false)}>
+            <X />
+          </button>
+        </header>
+            <div className="chat-bubble">
+              Tell me what work fits today. I will use the same criteria as
+              yesterday and avoid duplicates already in the local Jobs sheet.
+            </div>
+            <div className="criteria">
+              <label>
+                <span>
+                  Maximum distance from Leeds <b>15 miles</b>
+                </span>
+                <input type="range" min="1" max="30" defaultValue="15" />
+              </label>
+              <label>
+                <span>
+                  Maximum travel time <b>60 min</b>
+                </span>
+                <input
+                  type="range"
+                  min="15"
+                  max="120"
+                  step="5"
+                  defaultValue="60"
+                />
+              </label>
+              <div className="job-types-filter">
+                <span>
+                  Job types
+                  <b>{selectedJobTypes.length} selected</b>
+                </span>
+                <small className="auto-cv-note">
+                  <Check /> Selected automatically from {dynamicCvs.length} uploaded CV{dynamicCvs.length === 1 ? "" : "s"}
+                </small>
+                <div className="type-actions">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedJobTypes([...jobTypeOptions])}
+                  >
+                    Select all
                   </button>
                   <button
-                    className="primary"
-                    onClick={() => {
-                      setSearchModal(false);
-                      setActive("Applications");
-                    }}
+                    type="button"
+                    onClick={() => setSelectedJobTypes([])}
                   >
-                    <Check />
-                    View jobs
+                    Clear all
                   </button>
                 </div>
-              </>
-            )}
+                <section>
+                  {jobTypeOptions.map((x) => (
+                    <label key={x}>
+                      <input
+                        type="checkbox"
+                        checked={selectedJobTypes.includes(x)}
+                        onChange={(e) =>
+                          setSelectedJobTypes((current) =>
+                            e.target.checked
+                              ? [...current, x]
+                              : current.filter((item) => item !== x),
+                          )
+                        }
+                      />
+                      {x}
+                    </label>
+                  ))}
+                </section>
+              </div>
+              <div>
+                <span>Working hours</span>
+                <section>
+                  {["Short mornings", "Day", "Evening", "Night"].map(
+                    (x) => (
+                      <label key={x}>
+                        <input
+                          type="checkbox"
+                          defaultChecked={x !== "Day"}
+                        />
+                        {x}
+                      </label>
+                    ),
+                  )}
+                </section>
+              </div>
+              <label>
+                <span>
+                  Minimum pay <b>£12.21/h</b>
+                </span>
+                <input
+                  type="range"
+                  min="10"
+                  max="20"
+                  step=".25"
+                  defaultValue="12.25"
+                />
+              </label>
+              <div className="criteria-flags">
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  Public transport possible
+                </label>
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  No experience / training offered
+                </label>
+                <label>
+                  <input type="checkbox" defaultChecked />
+                  Part-time or flexible preferred
+                </label>
+              </div>
+            </div>
+            <button
+              className="primary search-now"
+              onClick={() => openExternal("https://uk.indeed.com/jobs?q=joiner+OR+carpenter+OR+painter+OR+decorator+OR+trade+counter+sales+OR+delivery+driver&l=Leeds%2C+West+Yorkshire")}
+            >
+              <Search />
+              Open live searches
+            </button>
+            <p className="integration-note">
+              Opens current Leeds searches in your browser. Results are not
+              added automatically; use Add job after checking the vacancy.
+            </p>
           </section>
         </div>
       )}
@@ -4295,7 +4110,7 @@ function acknowledgeNativeShare(id: string) {
             </section>
             <label>
               Email or contact
-              <input name="contact" placeholder="recruitment@company.co.uk" />
+              <input name="contact" placeholder="recruitment@example.invalid" />
             </label>
             <label>
               Phone

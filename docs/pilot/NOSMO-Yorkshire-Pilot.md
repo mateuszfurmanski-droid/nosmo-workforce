@@ -15,6 +15,8 @@ Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiaj
 
 ### Instalacja wewnętrzna
 
+Na czystej instalacji Worker zaczyna od pustego profilu i pustej listy zapisanych ofert. Wprowadź fikcyjne dane z poniższego scenariusza. Na potrzeby demonstracji użyj osobnego profilu Android lub emulatora, bo aktualizacja zachowuje dane zapisane lokalnie.
+
 1. W GitHub Actions otwórz zieloną kompilację dla testowanego SHA. Pobierz oddzielne archiwa `nosmo-work-debug-apk-<SHA>` i `nosmo-agency-debug-apk-<SHA>` i wypakuj APK.
 2. Zainstaluj oba APK w środowisku testowym. W ustawieniach systemowych sprawdź etykiety, ikony i wersje oraz uruchom każdą aplikację w trybie samolotowym.
 3. Na Foldzie sprawdź aparat, anulowanie aparatu, wybór obrazu z galerii, powrót do aplikacji i zmianę rozłożenia telefonu z otwartym wyborem pliku. Użyj fikcyjnego obiektu, zapisz zdjęcie lokalnie i sprawdź, czy wraca po wymuszonym zamknięciu.

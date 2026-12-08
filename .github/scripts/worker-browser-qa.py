@@ -31,6 +31,45 @@ def settled():
 
 
 try:
+    driver.set_window_size(390, 844)
+    driver.get(BASE_URL)
+    settled()
+    profile_title = (By.CSS_SELECTOR, ".profile-top h2")
+    assert driver.find_element(*profile_title).text == "NOSMO Worker"
+    wait.until(lambda browser: browser.execute_script("return localStorage.getItem('mateusz-job-hub')") == "[]")
+
+    driver.find_element(By.CSS_SELECTOR, ".profile-actions button").click()
+    edit = driver.find_element(By.CSS_SELECTOR, ".backdrop form")
+    for field in ("name", "email", "applicationEmail", "travel"):
+        assert edit.find_element(By.NAME, field).get_attribute("value") == "", field
+    edit.find_element(By.NAME, "name").send_keys("QA Worker")
+    edit.find_element(By.NAME, "email").send_keys("qa.worker@example.invalid")
+    edit.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    wait.until(lambda browser: browser.find_element(*profile_title).text == "QA Worker")
+
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[2].click()
+    driver.find_element(By.CSS_SELECTOR, ".jobs-add-button").click()
+    job = driver.find_element(By.CSS_SELECTOR, ".backdrop form")
+    job.find_element(By.NAME, "company").send_keys("QA Leeds Joinery")
+    job.find_element(By.NAME, "role").send_keys("Site joiner")
+    job.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    wait.until(lambda browser: browser.execute_script(
+        "return JSON.parse(localStorage.getItem('mateusz-job-hub')).some(job => job.company === 'QA Leeds Joinery')"
+    ))
+
+    # Existing records must survive even if the old seed/version metadata is absent.
+    driver.execute_script("localStorage.removeItem('mateusz-jobs-seed-version'); localStorage.removeItem('mateusz-location-version');")
+    driver.refresh()
+    settled()
+    wait.until(lambda browser: browser.find_element(*profile_title).text == "QA Worker")
+    wait.until(lambda browser: browser.execute_script(
+        "return JSON.parse(localStorage.getItem('mateusz-job-hub')).some(job => job.company === 'QA Leeds Joinery')"
+    ))
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[2].click()
+    wait.until(lambda browser: "QA Leeds Joinery" in browser.find_element(By.TAG_NAME, "body").text)
+    driver.get("about:blank")
+    driver.execute_cdp_cmd("Storage.clearDataForOrigin", {"origin": BASE_URL.rstrip("/"), "storageTypes": "all"})
+
     for width, height in [(320, 720), (390, 844), (673, 841), (844, 390)]:
         driver.set_window_size(width, height)
         driver.get(BASE_URL)
