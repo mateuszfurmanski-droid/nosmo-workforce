@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - pilot/worker-consent-revoke
     paths:
       - apps/work/**
       - apps/agency/runtime/**
+      - apps/agency/legacy/v1.0024/database/**
       - .github/workflows/worker-agency-handoff-qa.yml
   pull_request:
     branches:
@@ -14,6 +16,7 @@ on:
     paths:
       - apps/work/**
       - apps/agency/runtime/**
+      - apps/agency/legacy/v1.0024/database/**
       - .github/workflows/worker-agency-handoff-qa.yml
   workflow_dispatch:
 
@@ -38,3 +41,29 @@ jobs:
           node apps/agency/runtime/tests/worker-handoff-contract.mjs
           node --test apps/agency/runtime/tests/database-options.test.mjs
           node --test apps/work/tests/availability-broadcast.test.mjs apps/work/tests/source-identity.test.mjs
+
+  invite-history-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: workforce-ci-only
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 3s --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test distinct agencies, revocation and fresh invites on PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          {
+            printf '%s\n' 'CREATE TABLE users (id varchar PRIMARY KEY);'
+            printf '%s\n' 'CREATE TABLE nexus_pm_people (person_id text PRIMARY KEY);'
+            cat apps/agency/legacy/v1.0024/database/001-person-card-agency-persistence.sql
+            cat apps/agency/runtime/migrations/001-multi-agency-invite-history.sql
+            cat apps/agency/runtime/tests/multi-agency-invite-history.sql
+          } | docker exec -i "$PG_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1

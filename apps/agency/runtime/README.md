@@ -29,3 +29,11 @@ This runtime serves the accepted ChatGPT Sites v24 frontend without redesign and
 - `WORK_APP_BASE_URL`
 
 A live deployment is not considered release-ready until real OIDC, database, tenant isolation, recruiter-safe projection, roster/request/pipeline writes, placement gates, Ask Nexus and invite handoff have passed against the deployed preview.
+
+## Multi-agency consent migration
+
+The migration at `migrations/001-multi-agency-invite-history.sql` replaces
+the global one-invite-per-worker index. It preserves history, single-use token
+identity, and distinct consent grants per worker and agency. Apply to an
+isolated staging database before live validation. The handoff workflow
+exercises the migration with synthetic workers and agencies on PostgreSQL.

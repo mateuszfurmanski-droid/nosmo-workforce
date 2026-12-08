@@ -5,12 +5,12 @@ on:
     branches:
       - main
       - pilot/worker-native-camera
-      - work/pilot-android-rc
     paths:
       - apps/work/**
       - apps/agency/android-app/**
       - apps/agency/runtime/public/**
       - packages/shared/android/**
+      - .github/scripts/check-android-apks.py
       - .github/workflows/build-nosmo-work-android.yml
   pull_request:
     branches:
@@ -20,6 +20,7 @@ on:
       - apps/agency/android-app/**
       - apps/agency/runtime/public/**
       - packages/shared/android/**
+      - .github/scripts/check-android-apks.py
       - .github/workflows/build-nosmo-work-android.yml
   workflow_dispatch:
 
@@ -70,6 +71,13 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :agency:assembleDebug
+
+      - name: Verify package IDs, signatures, icons and bundled clients
+        run: |
+          python3 .github/scripts/check-android-apks.py "$ANDROID_HOME/build-tools/35.0.0" \
+            apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
+            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk \
+            apps/agency/runtime/public
 
       - name: Upload Worker debug APK
         uses: actions/upload-artifact@v4

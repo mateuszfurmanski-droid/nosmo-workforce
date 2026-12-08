@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         pendingCameraUri = null
         val valid = success && callback != null && uri != null && file != null && file.isFile && file.length() > 0L
         if (!valid) file?.delete()
-        callback?.onReceiveValue(if (valid && uri != null) arrayOf(uri) else null)
+        callback?.onReceiveValue(if (valid) arrayOf(uri) else null)
     }
     private var awaitingAckId: String? = null
     private var showingWeb = false

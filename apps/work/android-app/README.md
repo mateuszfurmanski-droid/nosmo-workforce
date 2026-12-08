@@ -93,10 +93,22 @@ Implementation is present in this repository:
 - Android 12+ startup and the launcher use the official Nexus brain mark;
 - GitHub Actions builds and stores a debug APK for each Android change.
 
-The Android module includes a Gradle 8.9 wrapper. The build workflow runs the
-native source checks, `testDebugUnitTest` and `assembleDebug`, then publishes
-a v2-signed debug APK for `tech.nosmo.work` version `1.0104`.
+## Build both pilot apps
 
-Real-device testing is still required before the APK can be called
-release-ready. The public Sites URL alone cannot appear in Android's system
-Share menu; the native app must be installed.
+Install JDK 17, Node 22.13 or newer, Android SDK 36 and the Android SDK
+build tools. Run `npm run install:ci` in `apps/work`. From this directory,
+run `./gradlew :app:testDebugUnitTest :app:assembleDebug :agency:assembleDebug`.
+
+Worker packages the verified build from its own checkout. Agency packages
+the canonical client from `apps/agency/runtime/public`. The launcher assets,
+package names and app versions are separate. The debug APKs use local origins
+when no pilot backend is configured. Test with synthetic data.
+
+A staging run can set `-PnosmoWorkWebHost=<worker-host>` and
+`-PnosmoAgencyWebHost=<agency-host>` to separate trusted HTTPS hosts.
+Each host needs the matching API for this candidate. Worker identity
+headers require the trusted authentication gateway. Android sign-in must
+be verified end to end before any participant receives an installer.
+
+See the [Yorkshire pilot guide](../../../docs/pilot/NOSMO-Yorkshire-Pilot.md)
+for release gates, test installation and Fold acceptance.
