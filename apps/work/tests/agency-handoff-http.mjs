@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { neonConfig } from "@neondatabase/serverless";
 import { handleWorkerRequest } from "../app/worker-server.ts";
+import { startLocalOidc } from "../../agency/runtime/tests/local-oidc.mjs";
 
 const requireAgency = createRequire(new URL("../../agency/runtime/package.json", import.meta.url));
 const { Pool } = requireAgency("pg");
@@ -72,7 +73,8 @@ function requestFor(base, headers = {}) {
 
 async function seedDatabase() {
   await pool.query(`
-    CREATE TABLE users (id varchar PRIMARY KEY);
+    CREATE TABLE users (id varchar PRIMARY KEY, email varchar, first_name varchar, last_name varchar,
+      profile_image_url varchar, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL);
     CREATE TABLE sessions (sid varchar PRIMARY KEY, sess jsonb NOT NULL, expire timestamptz NOT NULL);
     CREATE TABLE nexus_pm_people (person_id text PRIMARY KEY, display_name text NOT NULL,
       person_type text NOT NULL, status text NOT NULL, record_json jsonb NOT NULL, persisted_at timestamptz NOT NULL);
@@ -91,7 +93,7 @@ async function seedDatabase() {
   }
 }
 
-let workerServer, agencyServer;
+let workerServer, agencyServer, oidc;
 async function runHandoff() {
   if (!restoring) await seedDatabase();
   let workerBase;
@@ -105,20 +107,18 @@ async function runHandoff() {
   });
   workerBase = await listen(workerServer);
   process.env.WORK_APP_BASE_URL = workerBase;
-  // The local fixture must never contact an external identity provider.
-  delete process.env.OIDC_CLIENT_ID;
-  delete process.env.REPL_ID;
+  oidc = await startLocalOidc();
+  process.env.ISSUER_URL = oidc.issuer;
+  process.env.OIDC_CLIENT_ID = oidc.clientId;
 
   const { default: agencyApp } = await import("../../agency/runtime/server.js");
   agencyServer = createServer(agencyApp);
   const agencyBase = await listen(agencyServer);
 
-  // Pre-provision test sessions and synthetic Worker identity claims on loopback only.
+  // The recruiters use the real callback and session lifecycle with a loopback-only identity provider.
   const recruiters = [];
   for (const [id, name] of [["qa-a", "QA Leeds Joinery"], ["qa-b", "QA Bradford Fitout"]]) {
-    const sid = randomUUID();
-    if (!restoring) await pool.query("INSERT INTO users (id) VALUES ($1)", [id]);
-    await pool.query("INSERT INTO sessions VALUES ($1, $2, now() + interval '1 hour')", [sid, { user: { id } }]);
+    const sid = await oidc.signIn(agencyBase, id);
     const call = requestFor(agencyBase, { cookie: `sid=${sid}` });
     assert.equal((await call("GET", "/api/auth/user")).user.id, id);
     const account = restoring
@@ -351,14 +351,13 @@ async function runHandoff() {
   assert.equal(logout.status, 200);
   assert.equal(logout.headers.get("cache-control"), "no-store");
   assert.ok(logout.headers.getSetCookie().some((cookie) => cookie.startsWith("sid=;")));
-  assert.equal((await logout.json()).redirectUrl, "/");
+  oidc.checkLogout((await logout.json()).redirectUrl, agencyBase);
   assert.equal((await leeds.call("GET", "/api/auth/user")).user, null);
   await leeds.call("GET", "/api/agency/pipeline", undefined, 401);
   assert.equal((await bradford.call("GET", "/api/auth/user")).user.id, "qa-b");
   assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements.map(({ placementId }) => placementId), [otherPlacement.placement.placementId]);
 
-  const pilotSid = randomUUID();
-  await pool.query("INSERT INTO sessions VALUES ($1, $2, now() + interval '1 hour')", [pilotSid, { user: { id: "qa-a" } }]);
+  const pilotSid = await oidc.signIn(agencyBase, "qa-a");
   const pilotCookie = { cookie: `sid=${pilotSid}` };
   const rejectedPilotLogout = await agencyHttp("/api/pilot/sign-out", pilotCookie, "POST");
   assert.equal(rejectedPilotLogout.status, 403);
@@ -367,14 +366,14 @@ async function runHandoff() {
 
   const pilotLogout = await agencyHttp("/api/pilot/sign-out", { ...pilotCookie, origin: agencyBase }, "POST");
   assert.equal(pilotLogout.status, 303);
-  assert.equal(pilotLogout.headers.get("location"), "/api/pilot");
+  oidc.checkLogout(pilotLogout.headers.get("location"), agencyBase + "/api/pilot");
   assert.equal(pilotLogout.headers.get("clear-site-data"), '"storage"');
   assert.ok(pilotLogout.headers.getSetCookie().some((cookie) => cookie.startsWith("sid=;")));
   await pilotLogout.body.cancel();
   await requestFor(agencyBase, pilotCookie)("GET", "/api/agency/pipeline", undefined, 401);
   assert.equal((await bradford.call("GET", "/api/auth/user")).user.id, "qa-b");
 
-  console.log("Worker/Agency HTTP passed: sign-in recovery, session logout, consent, matching and tenant-scoped placements.");
+  console.log("Worker/Agency HTTP passed: OIDC sign-in, session logout, consent, matching and tenant-scoped placements.");
   if (fixturePath) {
     // Back up while Leeds access is revoked and Bradford access remains active.
     assert.equal((await secondWorker("POST", "/api/worker/connection/revoke", { agencyId: leeds.agencyId })).revoked, true);
@@ -394,4 +393,5 @@ try {
   if (workerServer?.listening) await new Promise((resolve) => workerServer.close(resolve));
   if (agencyServer?.listening) await new Promise((resolve) => agencyServer.close(resolve));
   await pool.end();
+  await oidc?.close();
 }
