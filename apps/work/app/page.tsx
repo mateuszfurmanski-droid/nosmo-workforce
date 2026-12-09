@@ -12,6 +12,8 @@ import "./camera.css";
 import SiteEvidence from "./site-evidence";
 import SiteSafety from "./site-safety";
 import SiteDiary from "./site-diary";
+import SitePhotoViewer from "./site-photo-viewer";
+import LocalDocumentPhoto, { type LocalDocumentPhotoFields } from "./local-document-photo";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -1265,6 +1267,8 @@ export default function Home() {
     [documentCategory, setDocumentCategory] = useState<DocumentCategory>("All"),
     [selectedJobTypes, setSelectedJobTypes] = useState<string[]>([]),
     [smartDocuments, setSmartDocuments] = useState<SmartDocument[]>([]),
+    [documentPhoto, setDocumentPhoto] = useState<File | null>(null),
+    [documentPreview, setDocumentPreview] = useState<{ file: Blob; title: string } | null>(null),
     [nexusImportItems, setNexusImportItems] = useState<NexusImportItem[]>([]),
     [nexusImportNotice, setNexusImportNotice] = useState(""),
     [integrationGuideOpen, setIntegrationGuideOpen] = useState(false),
@@ -1305,6 +1309,7 @@ export default function Home() {
     [agencyPackNotice, setAgencyPackNotice] = useState("");
   const ui = UI_TEXT[language];
   const availabilityWrites = useRef<Promise<boolean>>(Promise.resolve(true));
+  const documentCameraInput = useRef<HTMLInputElement>(null);
   const placement = agencyPlacementDetails(profile);
   const placementHasDetails = Boolean(placement.displayName && placement.primaryTrade && placement.location);
   const placementHasAvailability = Boolean(availabilityForAgency(availability, profile.availableFrom));
@@ -1813,6 +1818,10 @@ function acknowledgeNativeShare(id: string) {
       setNexusImportNotice("This local file is no longer available on this device.");
       return;
     }
+    if (/^image\/(jpeg|png|webp|gif)$/.test(stored.type)) {
+      setDocumentPreview({ file: stored, title: document.title });
+      return;
+    }
     const url = URL.createObjectURL(stored);
     const link = window.document.createElement("a");
     link.href = url;
@@ -1822,6 +1831,26 @@ function acknowledgeNativeShare(id: string) {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  async function saveDocumentPhoto(file: File, fields: LocalDocumentPhotoFields) {
+    const record: SmartDocument = {
+      id: crypto.randomUUID(),
+      fileName: file.name,
+      fileType: file.type,
+      fileSize: file.size,
+      ...fields,
+      summary: "",
+      issuer: "",
+      documentNumberMasked: "",
+      issuedDate: "",
+      status: "unknown",
+      skills: [],
+      importedAt: new Date().toISOString(),
+    };
+    await saveLocalFile(smartDocumentStorageKey(record), file);
+    rememberSmartDocument(record);
+    setDocumentCategory(record.category);
+    setNexusImportNotice("Photographed document saved on this device.");
   }
   async function importFiles(source: IntegrationSource, files: FileList | null) {
     if (!files?.length) return;
@@ -2846,11 +2875,11 @@ function acknowledgeNativeShare(id: string) {
   const smartDocumentIds = new Set(smartDocuments.map((document) => document.id));
   const standaloneCvs = dynamicCvs.filter((cv) => !smartDocumentIds.has(cv.id));
   const documentCounts: Record<DocumentCategory, number> = {
-    All: smartDocuments.length + standaloneCvs.length + 4,
+    All: smartDocuments.length + standaloneCvs.length,
     CVs: dynamicCvs.length,
-    "Cards & licences": 2 + smartDocuments.filter((document) => document.category === "Cards & licences").length,
-    "Certificates & training": 1 + smartDocuments.filter((document) => document.category === "Certificates & training").length,
-    "ID / Right to Work": 1 + smartDocuments.filter((document) => document.category === "ID / Right to Work").length,
+    "Cards & licences": smartDocuments.filter((document) => document.category === "Cards & licences").length,
+    "Certificates & training": smartDocuments.filter((document) => document.category === "Certificates & training").length,
+    "ID / Right to Work": smartDocuments.filter((document) => document.category === "ID / Right to Work").length,
     Other: smartDocuments.filter((document) => document.category === "Other").length,
   };
   const drawingDocuments = smartDocuments.filter((document) => document.documentType === "drawing");
@@ -3110,6 +3139,18 @@ function acknowledgeNativeShare(id: string) {
                   <h1>Documents</h1>
                   <p>{documentCounts.All} saved · CVs, cards, certificates and work evidence</p>
                 </div>
+                <div className="documents-file-actions">
+                <button className="documents-photo-button" type="button" onClick={() => documentCameraInput.current?.click()}><Camera />Photograph document</button>
+                <input ref={documentCameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={event => {
+                  const photo = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (!photo) return;
+                  if (!/^image\/(jpeg|png|webp)$/.test(photo.type) || !photo.size || photo.size > 25 * 1024 * 1024) {
+                    setNexusImportNotice("Choose a JPG, PNG or WebP photo up to 25 MB.");
+                    return;
+                  }
+                  setDocumentPhoto(photo);
+                }} />
                 <label className="documents-add-button">
                   <Upload />Add files
                   <input
@@ -3122,10 +3163,11 @@ function acknowledgeNativeShare(id: string) {
                     }}
                   />
                 </label>
+                </div>
               </header>
               <div className="documents-intake-note">
                 <Bot />
-                <span><b>Nexus sorts every selected file</b><small>Review before save · up to 5 files, 10 MB each · nothing is added until you approve</small></span>
+                <span><b>Nexus sorts files you add for analysis</b><small>Document photos stay on this device until you choose to share them.</small></span>
               </div>
               {(nexusImportNotice || nexusImportItems.length > 0) && <section className="nexus-document-intake nexus-document-review panel" aria-label="Nexus document review">
                 {nexusImportNotice && <p className="nexus-intake-notice">{nexusImportNotice}</p>}
@@ -3169,12 +3211,6 @@ function acknowledgeNativeShare(id: string) {
               </section>}
               {documentCategory !== "CVs" && <section className="document-register panel">
                 <div className="panel-head"><h2>{documentCategory === "All" ? "All documents" : documentCategory}</h2><p>Private files stored in your NOSMO Work record.</p></div>
-                {[
-                  ["CSCS Skilled Worker", "Card · valid until 18 Mar 2027", "VALID", "Cards & licences"],
-                  ["SMSTS Certificate", "Training · expires 04 Nov 2026", "EXPIRING", "Certificates & training"],
-                  ["Full UK Driving Licence", "Licence · no expiry stored", "NO EXPIRY", "Cards & licences"],
-                  ["Right to Work", "Private record · verification only", "PRIVATE", "ID / Right to Work"],
-                ].filter((doc) => documentCategory === "All" || doc[3] === documentCategory).map((doc) => <button key={doc[0]}><FileText/><span><b>{doc[0]}</b><small>{doc[1]}</small></span><em className={doc[2] === "EXPIRING" ? "pill amber" : doc[2] === "PRIVATE" ? "pill grey" : "pill green"}>{doc[2]}</em><ChevronRight/></button>)}
                 {smartDocuments.filter((document) => documentCategory === "All" || document.category === documentCategory).map((document) => {
                   const status = nexusDocumentStatus(document.status);
                   const detail = [nexusDocumentLabel(document.documentType), document.issuer, document.expiryDate ? `expires ${document.expiryDate}` : "", document.documentNumberMasked].filter(Boolean).join(" · ");
@@ -3183,7 +3219,7 @@ function acknowledgeNativeShare(id: string) {
                   </button>;
                 })}
                 {documentCategory === "All" && standaloneCvs.map((cv) => <button key={`all-${cv.id}`} onClick={() => { const url=URL.createObjectURL(cv.file); const link=window.document.createElement("a"); link.href=url; link.target="_blank"; link.rel="noopener noreferrer"; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }}><FileText/><span><b>{cv.title}</b><small>CV · {cv.file.name} · saved on this device</small></span><em className="pill green">READY</em><ChevronRight/></button>)}
-                {documentCategory === "Other" && documentCounts.Other === 0 && <div className="empty"><FileText/><b>No other documents yet</b><small>Add site evidence, references or another work document here.</small></div>}
+                {documentCounts[documentCategory] === 0 && <div className="empty"><FileText/><b>No documents saved here yet</b><small>Photograph a document or add an existing file.</small></div>}
               </section>}
             </>
           )}
@@ -3753,6 +3789,12 @@ function acknowledgeNativeShare(id: string) {
         <button className={active === "Apps" ? "on" : ""} onClick={() => setActive("Apps")}><Smartphone/>{ui.appsTitle}</button>
         <button className={active === "Settings" || active === "Integrations" ? "on" : ""} onClick={() => setActive("Settings")}><Settings/>{ui.settingsTitle}</button>
       </nav>
+      {documentPhoto && <LocalDocumentPhoto file={documentPhoto} onSave={fields => saveDocumentPhoto(documentPhoto, fields)} onClose={() => setDocumentPhoto(null)} />}
+      {documentPreview && <div className="backdrop" onMouseDown={() => setDocumentPreview(null)}>
+        <section className="modal document-photo-modal" role="dialog" aria-modal="true" aria-label={documentPreview.title} onMouseDown={event => event.stopPropagation()}>
+          <SitePhotoViewer blob={documentPreview.file} alt={documentPreview.title} onClose={() => setDocumentPreview(null)} />
+        </section>
+      </div>}
       {contactEditor && (
         <div className="backdrop" onMouseDown={() => setContactEditor(null)}>
           <form className="modal contact-tag-editor" onSubmit={saveContactTags} onMouseDown={(event) => event.stopPropagation()}>

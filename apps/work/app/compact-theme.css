@@ -2406,6 +2406,50 @@
   width: 18px;
 }
 
+.documents-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.documents-photo-button,
+.document-photo-actions button {
+  min-height: 43px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.documents-photo-button svg {
+  width: 18px;
+}
+
+.document-photo-modal {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.document-photo-modal > img {
+  max-height: 40dvh;
+  width: 100%;
+  object-fit: contain;
+}
+
+.document-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .documents-add-button input,
 .document-agency-action input,
 .cv-command-bar input {

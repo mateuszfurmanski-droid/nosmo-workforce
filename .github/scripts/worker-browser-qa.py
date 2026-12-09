@@ -217,6 +217,29 @@ try:
     assert gallery.find_elements(By.XPATH, ".//button[.='Download annotated copy']")
     driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
 
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
+    wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".documents-page-head"))
+    assert "CSCS Skilled Worker" not in driver.find_element(By.CSS_SELECTOR, ".document-register").text
+    camera = driver.find_element(By.CSS_SELECTOR, ".documents-file-actions input[capture=environment]")
+    driver.execute_script("arguments[0].hidden=false", camera)
+    camera.send_keys(str(fixture.resolve()))
+    document_form = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, "form.document-photo-modal"))
+    document_form.find_element(By.CSS_SELECTOR, "input[type=text], input:not([type])").send_keys("QA CSCS photo")
+    Select(document_form.find_element(By.TAG_NAME, "select")).select_by_value("cscs_card")
+    save_document = document_form.find_element(By.CSS_SELECTOR, 'button[type="submit"]')
+    wait.until(lambda browser: save_document.is_enabled())
+    driver.execute_script("arguments[0].click()", save_document)
+    wait.until(lambda browser: "Photographed document saved on this device." in browser.find_element(By.TAG_NAME, "body").text)
+    driver.refresh()
+    settled()
+    driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
+    saved_document = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".smart-document-row"))
+    assert "QA CSCS photo" in saved_document.text and "SAVED" in saved_document.text, saved_document.text
+    driver.execute_script("arguments[0].click()", saved_document)
+    preview = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
+    assert preview.find_element(By.TAG_NAME, "img").get_attribute("alt") == "QA CSCS photo"
+    driver.execute_script("arguments[0].click()", preview.find_element(By.XPATH, ".//button[.='Close photo']"))
+
     safety_selector = '[aria-label="Site Safety draft register"]'
     safety = open_tool("Site Safety", safety_selector)
     fields = safety.find_elements(By.CSS_SELECTOR, "input")

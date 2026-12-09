@@ -6,6 +6,7 @@ on:
       - main
       - pilot/worker-native-camera
       - work/d01-photo-camera-qa
+      - work/worker-agency-readiness
     paths:
       - apps/work/**
       - apps/agency/android-app/**

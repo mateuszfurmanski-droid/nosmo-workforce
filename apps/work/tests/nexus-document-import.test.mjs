@@ -7,12 +7,19 @@ const route = await readFile(new URL("../app/api/nexus-import/route.ts", import.
 
 test("Documents exposes one universal Nexus intake with review before save", () => {
   assert.match(page, /className="documents-add-button"/);
-  assert.match(page, /Nexus sorts every selected file/);
+  assert.match(page, /Nexus sorts files you add for analysis/);
   assert.match(page, /multiple\s+accept=\{NEXUS_DOCUMENT_ACCEPT\}/);
-  assert.match(page, /nothing is added until you approve/i);
   assert.match(page, /Approve & add/);
   assert.match(page, /NEXUS_DOCUMENT_MAX_FILES = 5/);
   assert.match(page, /NEXUS_DOCUMENT_MAX_BYTES = 10 \* 1024 \* 1024/);
+});
+
+test("document photos have a direct local camera entry and new profiles contain no sample credentials", () => {
+  assert.match(page, /Photograph document/);
+  assert.match(page, /ref=\{documentCameraInput\}[^>]*capture="environment"/);
+  assert.match(page, /await saveLocalFile\(smartDocumentStorageKey\(record\), file\)/);
+  assert.match(page, /status: "unknown"/);
+  assert.doesNotMatch(page, /CSCS Skilled Worker|Card · valid until 18 Mar 2027|Private record · verification only/);
 });
 
 test("Documents keeps secondary actions out of the main file library", () => {
