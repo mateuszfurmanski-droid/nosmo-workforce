@@ -148,7 +148,8 @@ try:
         return wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, selector))
 
     gallery_selector = '[aria-label="Site photo evidence"]'
-    gallery = open_tool("Work Camera", gallery_selector)
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Open Work Camera"]').click()
+    gallery = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, gallery_selector))
     fixture = ARTIFACTS / "test-site-evidence.png"
     import base64
     fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
@@ -167,7 +168,10 @@ try:
     wait.until(lambda browser: "Saved on this device." in gallery.text)
     driver.refresh()
     settled()
-    gallery = open_tool("Work Camera", gallery_selector)
+    easy_mode = open_tool("Easy Work Mode", ".worker-easy-mode")
+    easy_camera = easy_mode.find_element(By.XPATH, ".//button[contains(., 'Work Camera')]")
+    easy_camera.click()
+    gallery = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, gallery_selector))
     wait.until(lambda browser: "Door D-017" in gallery.text)
     assert "QA evidence" in gallery.text
     inspect = gallery.find_element(By.CSS_SELECTOR, 'button[aria-label="Inspect photo: Door D-017"]')

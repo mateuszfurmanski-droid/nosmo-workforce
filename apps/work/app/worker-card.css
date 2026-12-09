@@ -310,6 +310,12 @@
 }
 
 @media (max-width: 380px) {
+  .work .worker-toolbar { padding-inline: 10px; }
+  .worker-toolbar-inner { gap: 6px; }
+  .worker-brand { gap: 5px; font-size: 13px; }
+  .worker-brand-mark { width: 36px; }
+  .worker-toolbar-actions { gap: 5px; }
+  .worker-toolbar .worker-account-signin { min-width: 56px; }
   .worker-profile .profile-top { padding-inline: 12px; }
   .worker-profile .profile-actions > .share-profile { padding-inline: 5px; }
   .worker-profile .availability-command,
