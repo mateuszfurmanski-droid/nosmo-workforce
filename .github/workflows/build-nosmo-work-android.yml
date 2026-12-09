@@ -7,6 +7,7 @@ on:
       - pilot/worker-native-camera
       - work/d01-photo-camera-qa
       - work/worker-agency-readiness
+      - work/fold-worker-apk
     paths:
       - apps/work/**
       - apps/agency/android-app/**
@@ -42,6 +43,8 @@ jobs:
     name: Build Worker and Agency debug APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FOLD_QA: ${{ github.ref_name == 'work/fold-worker-apk' }}
 
     steps:
       - name: Checkout source
@@ -80,15 +83,27 @@ jobs:
       - name: Build and test Android app
         working-directory: apps/work/android-app
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :agency:assembleDebug
+          tasks=(:app:testDebugUnitTest :app:assembleDebug :agency:assembleDebug)
+          if [[ "$FOLD_QA" == true ]]; then tasks+=(:app:assembleFoldQa); fi
+          ./gradlew --no-daemon "${tasks[@]}"
+          if [[ "$FOLD_QA" == true ]]; then
+            mapfile -t apks < <(find app/build/outputs/apk/foldQa -maxdepth 1 -name '*.apk' -type f)
+            test "${#apks[@]}" = 1
+            cp "${apks[0]}" app/build/NOSMO-Worker-QA-1.0218.apk
+          fi
 
       - name: Verify package IDs, version codes, signatures, icons and bundled clients
         run: |
+          fold_args=()
+          if [[ "$FOLD_QA" == true ]]; then
+            fold_args=(--fold-qa apps/work/android-app/app/build/NOSMO-Worker-QA-1.0218.apk)
+          fi
           python3 .github/scripts/check-android-apks.py "$ANDROID_HOME/build-tools/35.0.0" \
             apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
             apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk \
-            apps/agency/runtime/public
+            apps/agency/runtime/public "${fold_args[@]}"
 
       - name: Upload Worker debug APK
         uses: actions/upload-artifact@v4
@@ -147,9 +162,22 @@ jobs:
             tail -50 "$log"
             exit 1
           fi
+          fold_args=()
+          if [[ "$FOLD_QA" == true ]]; then
+            fold_args=(--fold-qa apps/work/android-app/app/build/NOSMO-Worker-QA-1.0218.apk)
+          fi
           if ! python3 .github/scripts/android-pilot-offline-smoke.py emulator-5554 \
             apps/work/android-app/app/build/outputs/apk/debug/app-debug.apk \
-            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk; then
+            apps/agency/android-app/build/outputs/apk/debug/agency-debug.apk "${fold_args[@]}"; then
             tail -50 "$log"
             exit 1
           fi
+
+      - name: Upload side-by-side Worker QA APK
+        if: env.FOLD_QA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOSMO-Worker-QA-1.0218
+          path: apps/work/android-app/app/build/NOSMO-Worker-QA-1.0218.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -15,6 +15,8 @@ Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiaj
 
 ### Instalacja wewnętrzna
 
+Do próby na Foldzie służy **NOSMO Worker QA** z pakietem `tech.nosmo.work.qa`. Instaluje się obok Workera z Play i używa własnego lokalnego magazynu. W folderze z kompilacji gałęzi `work/fold-worker-apk` otwórz `NOSMO-Worker-QA-1.0218.apk`. Użyj zdjęcia testowego w **Documents → Photograph document** lub **Apps → Work Camera**. Sprawdź złożony i rozłożony ekran, zrobienie zdjęcia, import z galerii i ponowne otwarcie zapisu w trybie samolotowym. Ta kompilacja testuje lokalne funkcje telefonu.
+
 Na czystej instalacji Worker zaczyna od pustego profilu i pustej listy zapisanych ofert. Wprowadź fikcyjne dane z poniższego scenariusza. Na potrzeby demonstracji użyj osobnego profilu Android lub emulatora, bo aktualizacja zachowuje dane zapisane lokalnie.
 
 Krok **Verify offline launch and Worker camera on Android API 36** sprawdza instalację, ekrany startowe oraz anulowanie, zrobienie i zapis zdjęcia Work Camera w trybie samolotowym. Test fizycznego Folda obejmuje aparat, import z galerii, ponowne otwarcie zdjęcia i zmianę rozłożenia telefonu.

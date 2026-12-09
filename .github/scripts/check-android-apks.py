@@ -17,11 +17,14 @@ def verify_version_code(package_line, package, play_version_code):
         )
 
 
-def verify_apk(apk, tools, package, icon, activity, play_version_code):
+def verify_apk(apk, tools, package, icon, activity, play_version_code=None, label=None):
     metadata = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
     package_line = next((line for line in metadata.splitlines() if line.startswith("package: ")), "")
     assert package_line.startswith(f"package: name='{package}' "), package_line
-    verify_version_code(package_line, package, play_version_code)
+    if play_version_code is not None:
+        verify_version_code(package_line, package, play_version_code)
+    if label is not None:
+        assert f"application-label:'{label}'" in metadata, f"{package}: incorrect app label"
     assert "targetSdkVersion:'36'" in metadata, f"{package}: incorrect target SDK"
     assert icon in metadata, f"{package}: incorrect launcher icon"
     assert f"launchable-activity: name='{activity}'" in metadata
@@ -31,12 +34,14 @@ def verify_apk(apk, tools, package, icon, activity, play_version_code):
     print(package_line)
 
 
-def check_bundles(worker, agency, agency_public):
+def check_worker_bundle(worker):
     with ZipFile(worker) as apk:
         page = apk.read("assets/web/index.html")
         assert b'nosmo-android-bundle' in page and b'worker-bottom-nav' in page
         assert any(name.startswith("assets/web/assets/") and name.endswith(".js") for name in apk.namelist())
 
+
+def check_agency_bundle(agency, agency_public):
     with ZipFile(agency) as apk:
         for asset in sorted(agency_public.rglob("*")):
             if asset.is_file():
@@ -50,6 +55,7 @@ def main():
     cli.add_argument("worker", type=Path)
     cli.add_argument("agency", type=Path)
     cli.add_argument("agency_public", type=Path)
+    cli.add_argument("--fold-qa", type=Path)
     args = cli.parse_args()
     # Google Play internal-test versions recorded in docs/pilot/NOSMO-Yorkshire-Pilot.md.
     verify_apk(
@@ -60,7 +66,14 @@ def main():
         args.agency, args.build_tools, "tech.nosmo.agency", "agency_launcher.xml",
         "tech.nosmo.agency.AgencyActivity", play_version_code=10049,
     )
-    check_bundles(args.worker, args.agency, args.agency_public)
+    check_worker_bundle(args.worker)
+    check_agency_bundle(args.agency, args.agency_public)
+    if args.fold_qa:
+        verify_apk(
+            args.fold_qa, args.build_tools, "tech.nosmo.work.qa", "nexus_brain_launcher.png",
+            "tech.nosmo.work.MainActivity", label="NOSMO Worker QA",
+        )
+        check_worker_bundle(args.fold_qa)
 
 
 if __name__ == "__main__":

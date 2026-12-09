@@ -7,7 +7,7 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/nexus_brain_launcher"
-        android:label="NOSMO Work"
+        android:label="${workAppLabel}"
         android:roundIcon="@drawable/nexus_brain_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.NOSMOWork"

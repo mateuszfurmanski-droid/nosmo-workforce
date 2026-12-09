@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode = 10218
         versionName = "1.0218"
+        manifestPlaceholders["workAppLabel"] = "NOSMO Work"
         buildConfigField("String", "WORK_WEB_HOST", "\"${workWebHost.get()}\"")
     }
 
@@ -25,6 +26,12 @@ android {
         assets.srcDir(layout.buildDirectory.dir("generated/bundledAssets"))
     }
     buildTypes {
+        create("foldQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            manifestPlaceholders["workAppLabel"] = "NOSMO Worker QA"
+            buildConfigField("String", "WORK_WEB_HOST", "\"work.qa.nosmo.invalid\"")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
