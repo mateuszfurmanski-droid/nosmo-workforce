@@ -48,7 +48,7 @@ test("status is persisted server-side and exposed only through active recruiter-
 });
 
 test("agency connection is one-time, explicit and keeps private documents out of scope", () => {
-  assert.match(page, /ONE-TIME AGENCY CONNECTION/);
+  assert.match(page, /WORKSUIT FREE · AGENCY INVITATION/);
   assert.match(page, /Connect \{connectionInvite\.agency\.name\}/);
   assert.match(page, /no availability messages are sent/);
   assert.match(server, /NEXUS_INVITE_ALREADY_USED/);

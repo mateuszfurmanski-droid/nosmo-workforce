@@ -1,6 +1,7 @@
 import { neon } from "@neondatabase/serverless";
 import { parseAvailabilityDate } from "./availability-date.ts";
 import { parseWorkerInviteToken } from "./worker-invite.ts";
+import type { AgencyWork } from "./agency-work-tools.ts";
 
 type Sql = ReturnType<typeof neon<false, false>>;
 type JsonRecord = Record<string, unknown>;
@@ -266,6 +267,59 @@ async function getStatus(request: Request): Promise<Response> {
         }
       : null,
   });
+}
+
+async function getAgencyWork(request: Request): Promise<Response> {
+  const identity = requireIdentity(request);
+  const sql = getSql();
+  const { personId } = await findPersonId(sql, identity);
+  if (!personId) return json({ work: [] });
+
+  const rows = await sql`
+    SELECT agency.agency_id AS "agencyId", agency.name AS "agencyName",
+      invite.suggested_trade AS "trade",
+      COALESCE(job.location, invite.suggested_location) AS "location",
+      job.placement_id AS "placementId", job.role
+    FROM nexus_person_agency_access_grants AS access
+    JOIN nexus_person_agencies AS agency
+      ON agency.agency_id = access.agency_id AND agency.status = 'ACTIVE'
+    LEFT JOIN nexus_person_onboarding_invites AS invite
+      ON invite.invite_id = access.source_invite_id
+      AND invite.agency_id = access.agency_id
+      AND invite.claimed_person_id = access.person_id
+      AND invite.status = 'CLAIMED'
+    LEFT JOIN LATERAL (
+      SELECT placement.placement_id, requisition.role, requisition.location,
+        placement.status, placement.start_date
+      FROM nexus_person_agency_placements AS placement
+      JOIN nexus_person_agency_applications AS application
+        ON application.agency_id = placement.agency_id
+        AND application.application_id = placement.application_id
+        AND application.request_id = placement.request_id
+      JOIN nexus_person_agency_requests AS requisition
+        ON requisition.agency_id = placement.agency_id
+        AND requisition.request_id = placement.request_id
+      WHERE placement.agency_id = access.agency_id
+        AND placement.status IN ('PLACED', 'STARTED')
+        AND (placement.end_date IS NULL OR placement.end_date >= CURRENT_DATE)
+        AND requisition.status <> 'CANCELLED'
+        AND (application.person_id = access.person_id
+          OR application.roster_worker_id = invite.roster_worker_id)
+    ) AS job ON true
+    WHERE access.person_id = ${personId}
+      AND access.status = 'ACTIVE' AND access.scope = 'RECRUITER_SAFE'
+    ORDER BY (job.status = 'STARTED') DESC NULLS LAST,
+      job.start_date NULLS LAST, agency.name, job.placement_id
+  `;
+
+  const work: AgencyWork[] = rows.map((row) => ({
+    agencyId: String(row.agencyId),
+    agencyName: String(row.agencyName),
+    trade: clean(row.trade, 160) ?? null,
+    location: clean(row.location, 180) ?? null,
+    job: row.placementId ? { id: String(row.placementId), role: String(row.role) } : null,
+  }));
+  return json({ work });
 }
 
 async function updateStatus(request: Request): Promise<Response> {
@@ -540,6 +594,7 @@ export async function handleWorkerRequest(
     const method = request.method.toUpperCase();
     const route = path.join("/");
     if (method === "GET" && route === "status") return await getStatus(request);
+    if (method === "GET" && route === "agency-work") return await getAgencyWork(request);
     if (method === "PATCH" && route === "status") return await updateStatus(request);
     // Cached clients still use GET; current clients pass credentials in the body.
     if ((method === "GET" && route === "connection") ||
