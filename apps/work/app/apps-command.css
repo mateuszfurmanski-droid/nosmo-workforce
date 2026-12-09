@@ -646,3 +646,112 @@
     padding-bottom: 106px;
   }
 }
+
+.agency-tools {
+  margin-bottom: 24px;
+}
+
+.agency-tools h2 {
+  margin-top: 0;
+}
+
+.agency-tools-job {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--command-line);
+  border-left: 2px solid var(--command-accent);
+}
+
+.agency-tools-job header,
+.agency-tools-status,
+.agency-tools-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agency-tools-job header {
+  margin: 0 0 12px;
+  min-width: 0;
+}
+
+.agency-tools-job header svg,
+.agency-tools-open svg,
+.agency-tool-preview svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.agency-tools-job header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agency-tools-job h3,
+.agency-tools-job p {
+  margin: 0;
+}
+
+.agency-tools-job h3 {
+  font-size: 15px;
+}
+
+.agency-tools-job p,
+.agency-tools-job header b {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agency-tools-job .nexus-command-grid {
+  margin: 0;
+}
+
+.agency-tools-job .nexus-command-module {
+  min-height: 52px;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+}
+
+.agency-tools-job .nexus-command-module > span {
+  font-size: 13px;
+}
+
+.agency-tools-job .nexus-command-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.agency-tools-job .nexus-command-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.agency-tools-open {
+  margin-top: 8px;
+  padding: 8px;
+  min-height: 40px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.agency-tool-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.agency-tool-preview li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 12px;
+}

@@ -12,6 +12,8 @@ import "./camera.css";
 import SiteEvidence from "./site-evidence";
 import SiteSafety from "./site-safety";
 import SiteDiary from "./site-diary";
+import AgencyWorkLauncher, { AgencyToolPreview } from "./agency-work-launcher";
+import type { WorkToolId } from "./agency-work-tools";
 import SitePhotoViewer from "./site-photo-viewer";
 import LocalDocumentPhoto, { type LocalDocumentPhotoFields } from "./local-document-photo";
 import "./dark.css";
@@ -2393,6 +2395,17 @@ function acknowledgeNativeShare(id: string) {
     availabilityWrites.current = operation;
     return operation;
   }
+  function openAgencyWorkTool(id: WorkToolId) {
+    const open = {
+      drawings: () => setActive("Drawings"),
+      camera: () => setWorkCameraModal("photo"),
+      snags: () => setWorkCameraModal("snag"),
+      safety: () => setSiteSafetyModal(true),
+      diary: () => setSiteDiaryModal(true),
+    } satisfies Record<WorkToolId, () => void>;
+    open[id]();
+  }
+
   async function loadConnectionInvite(token: string) {
     setConnectionNotice("Checking secure agency invitation...");
     try {
@@ -3359,10 +3372,11 @@ function acknowledgeNativeShare(id: string) {
                   <section className="worker-connection-invite" aria-labelledby="worker-connection-title">
                     <ShieldCheck />
                     <div>
-                      <small>ONE-TIME AGENCY CONNECTION</small>
+                      <small>{language === "pl" ? "WORKSUIT FREE · ZAPROSZENIE OD AGENCJI" : "WORKSUIT FREE · AGENCY INVITATION"}</small>
                       <h3 id="worker-connection-title">Connect {connectionInvite.agency.name}?</h3>
                       <p>Approve recruiter-safe Work Profile access. Your live status will then update in Agency automatically; no availability messages are sent.</p>
                       {(connectionInvite.suggestedTrade || connectionInvite.suggestedLocation) && <em>Agency request: {[connectionInvite.suggestedTrade, connectionInvite.suggestedLocation].filter(Boolean).join(" · ")}</em>}
+                      <AgencyToolPreview trade={connectionInvite.suggestedTrade} language={language} />
                       <p><strong>Your profile:</strong> {[placement.displayName, placement.primaryTrade, placement.location, availabilityLabel].filter(Boolean).join(" · ")}</p>
                       {(placement.preferredShifts || placement.preferredWork) && <p>{[placement.preferredShifts, placement.preferredWork].filter(Boolean).join(" · ")}</p>}
                       {!placementHasDetails && <p>Add your name, trade and work area before connecting.</p>}
@@ -3376,7 +3390,13 @@ function acknowledgeNativeShare(id: string) {
                 {!connectionInvite && pendingConnectionToken && availabilitySyncState === "sign-in-required" && (
                   <section className="worker-connection-invite needs-sign-in">
                     <ShieldCheck />
-                    <div><small>SECURE AGENCY CONNECTION</small><h3>Sign in to review this link</h3><p>The invitation stays pending until you explicitly approve it.</p></div>
+                    <div>
+                      <small>{language === "pl" ? "DARMOWY DOSTĘP DO WORKSUIT" : "FREE ACCESS TO WORKSUIT"}</small>
+                      <h3>{language === "pl" ? "Zaproszenie od agencji" : "Your agency invitation"}</h3>
+                      <p>{language === "pl"
+                        ? "Zaloguj się, aby zobaczyć narzędzia do swojej pracy i zdecydować, czy połączyć konto z agencją."
+                        : "Sign in to review the work tools and decide whether to connect your account to the agency."}</p>
+                    </div>
                     <a href="/signin-with-chatgpt?return_to=%2F" target="_top" onClick={() => {
                       try {
                         window.sessionStorage.setItem(INVITE_SIGN_IN_STORAGE, JSON.stringify({
@@ -3440,6 +3460,11 @@ function acknowledgeNativeShare(id: string) {
                     </details>
                   )}
                   {connectionNotice && <small className="worker-connection-notice" role="status">{connectionNotice}</small>}
+                  {availabilitySyncState === "synced" && connectedAgencies.length > 0 && (
+                    <button type="button" className="agency-tools-open" onClick={() => setActive("Apps")}>
+                      <BriefcaseBusiness aria-hidden="true" />{language === "pl" ? "Narzędzia od agencji" : "Agency work tools"}<ChevronRight aria-hidden="true" />
+                    </button>
+                  )}
                 </section>
                 <div className="worker-card-actions">
                   <button type="button" onClick={() => documentCameraInput.current?.click()}><FileText /><span>Scan document</span></button>
@@ -3490,6 +3515,10 @@ function acknowledgeNativeShare(id: string) {
                 </div>
                 <span className="nexus-command-security" title="Private launcher"><ShieldCheck/></span>
               </header>
+
+              {!offlineWorker && connectedAgencies.length > 0 && (
+                <AgencyWorkLauncher language={language} openTool={openAgencyWorkTool} />
+              )}
 
               <div className="nexus-command-section-title"><small>{ui.workTools}</small><span/></div>
               <section className="nexus-command-grid" aria-label="Work tools">

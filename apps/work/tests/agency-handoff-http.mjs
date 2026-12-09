@@ -129,6 +129,7 @@ async function runHandoff() {
   const [leeds, bradford] = recruiters;
   await requestFor(agencyBase)("GET", "/api/agency/candidates", undefined, 401);
   await requestFor(workerBase)("GET", "/api/worker/status", undefined, 401);
+  await requestFor(workerBase)("GET", "/api/worker/agency-work", undefined, 401);
 
   const candidateNames = async ({ call }) => {
     const result = await call("GET", "/api/agency/candidates");
@@ -141,8 +142,8 @@ async function runHandoff() {
     }
     return result.candidates.map((candidate) => candidate.displayName).sort();
   };
-  const invite = async ({ call }) => {
-    const result = await call("POST", "/api/agency/invites", { suggestedTrade: "Joiner" }, 201);
+  const invite = async ({ call }, fields = {}) => {
+    const result = await call("POST", "/api/agency/invites", { suggestedTrade: "Joiner", ...fields }, 201);
     assert.equal(result.consentGranted, false);
     const url = new URL(result.connectUrl);
     assert.ok(!url.search);
@@ -154,6 +155,7 @@ async function runHandoff() {
   const workerFor = (id) => requestFor(workerBase, { "oai-authenticated-user-email": `${id}@example.invalid` });
   const firstWorker = workerFor("qa-worker-a");
   const secondWorker = workerFor("qa-worker-b");
+  const workFor = async (worker) => (await worker("GET", "/api/worker/agency-work")).work;
   const firstProfile = profileFor("QA Worker A");
   const secondProfile = profileFor("QA Worker B");
   const accept = (worker, token, profile, expected = 200) => worker("POST", "/api/worker/connection",
@@ -242,7 +244,11 @@ async function runHandoff() {
   assert.equal(preview.agency.agencyId, leeds.agencyId);
   await firstWorker("POST", "/api/worker/connection", { token: originalInvite, approveRecruiterSafeAccess: false }, 400);
   assert.deepEqual(await candidateNames(leeds), []);
+  assert.deepEqual(await workFor(firstWorker), []);
   await accept(firstWorker, originalInvite, firstProfile);
+  assert.deepEqual(await workFor(firstWorker), [{
+    agencyId: leeds.agencyId, agencyName: "QA Leeds Joinery", trade: "Joiner", location: null, job: null,
+  }]);
   await firstWorker("PATCH", "/api/worker/status", { ...firstProfile, status: "ready_on_date", availableFrom: "2030-06-03" });
   assert.deepEqual(await candidateNames(leeds), ["QA Worker A"]);
   assert.deepEqual(await candidateNames(bradford), []);
@@ -331,6 +337,11 @@ async function runHandoff() {
   await leeds.call("POST", `/api/person-card/agency/candidates/${workerApplication.personId}/actions`, { actionType: "PROFILE_VIEWED" }, 201);
   const placed = await leeds.call("POST", placementPath("QA Worker B"), { startDate: "2030-06-01" }, 201);
   assert.equal(placed.placement.status, "PLACED");
+  assert.deepEqual(await workFor(secondWorker), [{
+    agencyId: leeds.agencyId, agencyName: "QA Leeds Joinery", trade: "Joiner", location: "Leeds",
+    job: { id: placed.placement.placementId, role: "Joiner" },
+  }]);
+  assert.ok((await workFor(firstWorker)).every(({ job }) => job === null));
   assert.equal((await leeds.call("GET", "/api/agency/pipeline")).placements.length, 1);
   assert.deepEqual((await bradford.call("GET", "/api/agency/pipeline")).placements, []);
 
@@ -339,6 +350,18 @@ async function runHandoff() {
   const otherApplication = (await matchJoiners(bradford, "2030-06-03")).find(({ displayName }) => displayName === "QA Worker B");
   const otherPlacement = await bradford.call("POST", `/api/agency/applications/${otherApplication.applicationId}/placement`, {}, 201);
   assert.equal((await secondWorker("POST", "/api/worker/connection/revoke", { agencyId: leeds.agencyId })).revoked, true);
+
+  assert.deepEqual((await workFor(secondWorker)).map(({ agencyId, job }) => [agencyId, job?.id]), [
+    [bradford.agencyId, otherPlacement.placement.placementId],
+  ]);
+  assert.ok((await workFor(firstWorker)).every(({ job }) => job === null));
+
+  const rosterWorker = (await leeds.call("GET", "/api/agency/roster")).workers
+    .find(({ name }) => name === "QA Imported Worker");
+  await accept(firstWorker, await invite(leeds, { rosterWorkerId: rosterWorker.rosterWorkerId }), firstProfile);
+  assert.equal((await workFor(firstWorker)).find(({ agencyId }) => agencyId === leeds.agencyId).job.id,
+    rosterPlacement.placement.placementId);
+  assert.ok(!(await workFor(secondWorker)).some(({ job }) => job?.id === rosterPlacement.placement.placementId));
 
   const leedsPipeline = () => leeds.call("GET", "/api/agency/pipeline");
   const requestPath = `/api/person-card/agency/v1/requests/${placed.placement.requestId}/applications`;
