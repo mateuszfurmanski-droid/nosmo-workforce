@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isDirectVacancyUrl } from "./job-link";
 import { parseWorkerInviteToken, readWorkerInvite } from "./worker-invite";
+import { agencyPlacementDetails, availabilityForAgency, type AvailabilityValue } from "./worker-agency-profile";
 import {
   LIVE_SEARCH_MAX_POLLS,
   LIVE_SEARCH_POLL_INTERVAL_MS,
@@ -11,6 +12,8 @@ import "./camera.css";
 import SiteEvidence from "./site-evidence";
 import SiteSafety from "./site-safety";
 import SiteDiary from "./site-diary";
+import SitePhotoViewer from "./site-photo-viewer";
+import LocalDocumentPhoto, { type LocalDocumentPhotoFields } from "./local-document-photo";
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
@@ -111,6 +114,8 @@ type Profile = {
   name: string;
   email: string;
   applicationEmail: string;
+  primaryTrade: string;
+  workArea: string;
   availableFrom: string;
   travel: string;
   preferredWork: string;
@@ -460,7 +465,6 @@ type ContactPickerNavigator = Navigator & {
   };
 };
 type EmployerRecord = { company: string; area: string; contact: string; phone: string; whatsapp: boolean; agency: boolean; source: string; jobs: Job[]; current: Job };
-type AvailabilityValue = "green" | "yellow" | "red";
 type AvailabilitySyncState = "loading" | "synced" | "saved" | "sign-in-required" | "error";
 type ConnectedAgency = { agencyId: string; name: string };
 type WorkerConnectionInvite = {
@@ -923,6 +927,8 @@ const defaultProfile: Profile = {
   name: "",
   email: "",
   applicationEmail: "",
+  primaryTrade: "",
+  workArea: "",
   availableFrom: "",
   travel: "",
   preferredWork: "",
@@ -1256,13 +1262,13 @@ export default function Home() {
     [pwaInstallPrompt, setPwaInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null),
     [pwaInstallHelp, setPwaInstallHelp] = useState(false),
     [pwaOfflineReady, setPwaOfflineReady] = useState(false),
-    [availability, setAvailability] = useState<"green" | "yellow" | "red">(
-      "green",
-    ),
+    [availability, setAvailability] = useState<AvailabilityValue | null>(null),
     [cvToast, setCvToast] = useState<string | null>(null),
     [documentCategory, setDocumentCategory] = useState<DocumentCategory>("All"),
     [selectedJobTypes, setSelectedJobTypes] = useState<string[]>([]),
     [smartDocuments, setSmartDocuments] = useState<SmartDocument[]>([]),
+    [documentPhoto, setDocumentPhoto] = useState<File | null>(null),
+    [documentPreview, setDocumentPreview] = useState<{ file: Blob; title: string } | null>(null),
     [nexusImportItems, setNexusImportItems] = useState<NexusImportItem[]>([]),
     [nexusImportNotice, setNexusImportNotice] = useState(""),
     [integrationGuideOpen, setIntegrationGuideOpen] = useState(false),
@@ -1302,6 +1308,11 @@ export default function Home() {
     [agencyPackDraft, setAgencyPackDraft] = useState(""),
     [agencyPackNotice, setAgencyPackNotice] = useState("");
   const ui = UI_TEXT[language];
+  const availabilityWrites = useRef<Promise<boolean>>(Promise.resolve(true));
+  const documentCameraInput = useRef<HTMLInputElement>(null);
+  const placement = agencyPlacementDetails(profile);
+  const placementHasDetails = Boolean(placement.displayName && placement.primaryTrade && placement.location);
+  const placementHasAvailability = Boolean(availabilityForAgency(availability, profile.availableFrom));
   const selectedTheme = THEME_PRESETS.find((preset) => preset.id === themePreset) || THEME_PRESETS[0];
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.id === languagePreference) || LANGUAGE_OPTIONS[0];
   const contactTrades = useMemo(() => [...new Set(workContacts.map((contact) => contact.trade))].sort(), [workContacts]);
@@ -1778,6 +1789,7 @@ function acknowledgeNativeShare(id: string) {
       if (hasProfileSuggestion) {
         setProfile((current) => {
           const next: Profile = {
+            ...current,
             name: current.name === defaultProfile.name && suggestion.name ? suggestion.name : current.name,
             email: current.email || suggestion.email,
             applicationEmail: current.applicationEmail || suggestion.applicationEmail || suggestion.email,
@@ -1806,6 +1818,10 @@ function acknowledgeNativeShare(id: string) {
       setNexusImportNotice("This local file is no longer available on this device.");
       return;
     }
+    if (/^image\/(jpeg|png|webp|gif)$/.test(stored.type)) {
+      setDocumentPreview({ file: stored, title: document.title });
+      return;
+    }
     const url = URL.createObjectURL(stored);
     const link = window.document.createElement("a");
     link.href = url;
@@ -1815,6 +1831,26 @@ function acknowledgeNativeShare(id: string) {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  async function saveDocumentPhoto(file: File, fields: LocalDocumentPhotoFields) {
+    const record: SmartDocument = {
+      id: crypto.randomUUID(),
+      fileName: file.name,
+      fileType: file.type,
+      fileSize: file.size,
+      ...fields,
+      summary: "",
+      issuer: "",
+      documentNumberMasked: "",
+      issuedDate: "",
+      status: "unknown",
+      skills: [],
+      importedAt: new Date().toISOString(),
+    };
+    await saveLocalFile(smartDocumentStorageKey(record), file);
+    rememberSmartDocument(record);
+    setDocumentCategory(record.category);
+    setNexusImportNotice("Photographed document saved on this device.");
   }
   async function importFiles(source: IntegrationSource, files: FileList | null) {
     if (!files?.length) return;
@@ -2025,7 +2061,16 @@ function acknowledgeNativeShare(id: string) {
   useEffect(() => {
     const x = localStorage.getItem("mateusz-job-profile");
     let savedProfile: Profile | null = null;
-    if (x) try { savedProfile = JSON.parse(x) as Profile; } catch {}
+    if (x) try {
+      const values: unknown = JSON.parse(x);
+      if (values && typeof values === "object") {
+        const stored = values as Partial<Profile>;
+        savedProfile = { ...defaultProfile };
+        for (const field of Object.keys(defaultProfile) as Array<keyof Profile>) {
+          if (typeof stored[field] === "string") savedProfile[field] = stored[field];
+        }
+      }
+    } catch {}
     const savedAlerts = localStorage.getItem("mateusz-alerts") !== "off";
     const savedShowWhatsapp = localStorage.getItem("mateusz-whatsapp") !== "off";
     const a = localStorage.getItem("mateusz-availability");
@@ -2241,10 +2286,11 @@ function acknowledgeNativeShare(id: string) {
     window.setTimeout(() => document.getElementById(requestedKind === "Work" ? "jobs-live-search" : "work-search-results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }
   async function shareWorkCard() {
-    const status = availability === "red" ? "Busy" : availability === "yellow" ? `Ready on ${displayDate}` : "Available";
     const text = [
       profile.name || "NOSMO Worker",
-      `Availability: ${status}`,
+      `Availability: ${availabilityLabel}`,
+      placement.primaryTrade ? `Trade: ${placement.primaryTrade}` : "",
+      placement.location ? `Work area: ${placement.location}` : "",
       selectedJobTypes.length ? `Preferred roles: ${selectedJobTypes.join(", ")}` : "",
       profile.preferredWork ? `Work preferences: ${profile.preferredWork}` : "",
       profile.travel ? `Travel: ${profile.travel}` : "",
@@ -2275,21 +2321,6 @@ function acknowledgeNativeShare(id: string) {
     if (value === "ready_on_date") return "yellow";
     return null;
   }
-  function workerStatusBody(next: AvailabilityValue, availableFrom: string, currentProfile = profile) {
-    return {
-      status: next === "green" ? "available" : next === "red" ? "busy" : "ready_on_date",
-      availableFrom: next === "yellow" ? availableFrom : null,
-      displayName: currentProfile.name,
-      primaryTrade: selectedJobTypes[0] || "Joinery",
-      targetRoles: selectedJobTypes.length
-        ? selectedJobTypes
-        : ["Site joiner", "Fire door installer", "Working foreman"],
-      location: "Leeds, West Yorkshire",
-      preferredWork: currentProfile.preferredWork,
-      preferredShifts: currentProfile.preferredShifts,
-      travel: currentProfile.travel,
-    };
-  }
   async function loadWorkerStatus() {
     setAvailabilitySyncState("loading");
     try {
@@ -2318,24 +2349,29 @@ function acknowledgeNativeShare(id: string) {
       setAvailabilitySyncState((error as Error & { status?: number }).status === 401 ? "sign-in-required" : "error");
     }
   }
-  async function syncAvailability(next: AvailabilityValue, availableFrom: string, currentProfile = profile) {
-    setAvailabilitySyncState("loading");
-    try {
-      const result = await workerApi<{
-        updatedAt: string;
-        connectedAgencies: ConnectedAgency[];
-      }>("/status", {
-        method: "PATCH",
-        body: JSON.stringify(workerStatusBody(next, availableFrom, currentProfile)),
-      });
-      setConnectedAgencies(result.connectedAgencies || []);
-      setAvailabilitySyncedAt(result.updatedAt || new Date().toISOString());
-      setAvailabilitySyncState(result.connectedAgencies?.length ? "synced" : "saved");
-      return true;
-    } catch (error) {
-      setAvailabilitySyncState((error as Error & { status?: number }).status === 401 ? "sign-in-required" : "error");
-      return false;
-    }
+  function syncAvailability(next: AvailabilityValue | null, availableFrom: string, currentProfile?: Profile) {
+    const status = availabilityForAgency(next, availableFrom);
+    if (!status) return Promise.resolve(false);
+    const body = currentProfile ? { ...status, ...agencyPlacementDetails(currentProfile) } : status;
+    const previous = availabilityWrites.current;
+    const operation = previous.then(async () => {
+      setAvailabilitySyncState("loading");
+      try {
+        const result = await workerApi<{
+          updatedAt: string;
+          connectedAgencies: ConnectedAgency[];
+        }>("/status", { method: "PATCH", body: JSON.stringify(body) });
+        setConnectedAgencies(result.connectedAgencies || []);
+        setAvailabilitySyncedAt(result.updatedAt || new Date().toISOString());
+        setAvailabilitySyncState(result.connectedAgencies?.length ? "synced" : "saved");
+        return true;
+      } catch (error) {
+        setAvailabilitySyncState((error as Error & { status?: number }).status === 401 ? "sign-in-required" : "error");
+        return false;
+      }
+    });
+    availabilityWrites.current = operation;
+    return operation;
   }
   async function loadConnectionInvite(token: string) {
     setConnectionNotice("Checking secure agency invitation...");
@@ -2359,10 +2395,10 @@ function acknowledgeNativeShare(id: string) {
     }
   }
   async function acceptAgencyConnection() {
-    if (!connectionInvite) return;
+    if (!connectionInvite || !placementHasDetails || !placementHasAvailability || connectingAgency) return;
     setConnectingAgency(true);
     setConnectionNotice("Saving your status and connecting the agency...");
-    const statusSaved = await syncAvailability(availability, profile.availableFrom);
+    const statusSaved = await syncAvailability(availability, profile.availableFrom, profile);
     if (!statusSaved) {
       setConnectionNotice("Your status could not be saved. Sign in and try again.");
       setConnectingAgency(false);
@@ -2374,9 +2410,6 @@ function acknowledgeNativeShare(id: string) {
         body: JSON.stringify({
           token: connectionInvite.token,
           approveRecruiterSafeAccess: true,
-          displayName: profile.name,
-          primaryTrade: selectedJobTypes[0] || "Joinery",
-          location: "Leeds, West Yorkshire",
         }),
       });
       setConnectionNotice(`${connectionInvite.agency.name} is connected. Future status changes update automatically.`);
@@ -2687,14 +2720,19 @@ function acknowledgeNativeShare(id: string) {
       name: String(f.get("name")),
       email: String(f.get("email")),
       applicationEmail: String(f.get("applicationEmail")),
-      availableFrom: String(f.get("availableFrom")),
+      primaryTrade: String(f.get("primaryTrade")).trim(),
+      workArea: String(f.get("workArea")).trim(),
+      availableFrom: profile.availableFrom,
       travel: String(f.get("travel")),
       preferredWork: String(f.get("preferredWork")),
       preferredShifts: String(f.get("preferredShifts")),
     };
     setProfile(next);
     localStorage.setItem("mateusz-job-profile", JSON.stringify(next));
-    void syncAvailability(availability, next.availableFrom, next);
+    const nextPlacement = agencyPlacementDetails(next);
+    if (nextPlacement.displayName && nextPlacement.primaryTrade && nextPlacement.location) {
+      void syncAvailability(availability, next.availableFrom, next);
+    }
     setProfileModal(false);
   }
   async function saveProfilePhoto(file?: File) {
@@ -2716,31 +2754,21 @@ function acknowledgeNativeShare(id: string) {
     }
   }
   function setAvailabilityState(next: AvailabilityValue) {
-    let nextProfile = profile;
-    if (next === "yellow") {
-      const today = new Date().toISOString().slice(0, 10);
-      if (!profile.availableFrom || profile.availableFrom < today) {
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        nextProfile = { ...profile, availableFrom: tomorrow.toISOString().slice(0, 10) };
-        setProfile(nextProfile);
-        localStorage.setItem("mateusz-job-profile", JSON.stringify(nextProfile));
-      }
-    }
     setAvailability(next);
     localStorage.setItem("mateusz-availability", next);
     setAvailabilityMenu(null);
-    void syncAvailability(next, nextProfile.availableFrom, nextProfile);
+    void syncAvailability(next, profile.availableFrom);
   }
   function chooseAvailabilityDate(value: string) {
+    if (!availabilityForAgency("yellow", value)) return;
     const next = { ...profile, availableFrom: value };
     setProfile(next);
     localStorage.setItem("mateusz-job-profile", JSON.stringify(next));
-    const nextAvailability: AvailabilityValue = value ? "yellow" : "green";
+    const nextAvailability: AvailabilityValue = "yellow";
     setAvailability(nextAvailability);
     localStorage.setItem("mateusz-availability", nextAvailability);
     setAvailabilityMenu(null);
-    void syncAvailability(nextAvailability, value, next);
+    void syncAvailability(nextAvailability, value);
   }
   async function createCv(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -2843,15 +2871,15 @@ function acknowledgeNativeShare(id: string) {
     ? "Busy"
     : availability === "yellow"
       ? `Ready on ${displayDate}`
-      : "Available";
+      : availability === "green" ? "Available" : "Set availability";
   const smartDocumentIds = new Set(smartDocuments.map((document) => document.id));
   const standaloneCvs = dynamicCvs.filter((cv) => !smartDocumentIds.has(cv.id));
   const documentCounts: Record<DocumentCategory, number> = {
-    All: smartDocuments.length + standaloneCvs.length + 4,
+    All: smartDocuments.length + standaloneCvs.length,
     CVs: dynamicCvs.length,
-    "Cards & licences": 2 + smartDocuments.filter((document) => document.category === "Cards & licences").length,
-    "Certificates & training": 1 + smartDocuments.filter((document) => document.category === "Certificates & training").length,
-    "ID / Right to Work": 1 + smartDocuments.filter((document) => document.category === "ID / Right to Work").length,
+    "Cards & licences": smartDocuments.filter((document) => document.category === "Cards & licences").length,
+    "Certificates & training": smartDocuments.filter((document) => document.category === "Certificates & training").length,
+    "ID / Right to Work": smartDocuments.filter((document) => document.category === "ID / Right to Work").length,
     Other: smartDocuments.filter((document) => document.category === "Other").length,
   };
   const drawingDocuments = smartDocuments.filter((document) => document.documentType === "drawing");
@@ -2919,7 +2947,7 @@ function acknowledgeNativeShare(id: string) {
             <section className="home-person">
               <button className="home-avatar" onClick={() => setActive("Worker Card")} aria-label="View Worker Card">{profile.name.split(" ").map((part) => part[0]).join("").slice(0,2)}</button>
               <div><small>NOSMO WORK</small><h1>{profile.name || "Worker"}</h1><p>{profile.preferredWork}</p></div>
-              <button className={`home-availability ${availability}`} onClick={() => setActive("Worker Card")}><i/>{availabilityLabel}<ChevronRight/></button>
+              <button className={`home-availability ${availability ?? "unset"}`} onClick={() => setActive("Worker Card")}><i/>{availabilityLabel}<ChevronRight/></button>
             </section>
           )}
           {active === "Overview" && (
@@ -3111,6 +3139,18 @@ function acknowledgeNativeShare(id: string) {
                   <h1>Documents</h1>
                   <p>{documentCounts.All} saved · CVs, cards, certificates and work evidence</p>
                 </div>
+                <div className="documents-file-actions">
+                <button className="documents-photo-button" type="button" onClick={() => documentCameraInput.current?.click()}><Camera />Photograph document</button>
+                <input ref={documentCameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={event => {
+                  const photo = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (!photo) return;
+                  if (!/^image\/(jpeg|png|webp)$/.test(photo.type) || !photo.size || photo.size > 25 * 1024 * 1024) {
+                    setNexusImportNotice("Choose a JPG, PNG or WebP photo up to 25 MB.");
+                    return;
+                  }
+                  setDocumentPhoto(photo);
+                }} />
                 <label className="documents-add-button">
                   <Upload />Add files
                   <input
@@ -3123,10 +3163,11 @@ function acknowledgeNativeShare(id: string) {
                     }}
                   />
                 </label>
+                </div>
               </header>
               <div className="documents-intake-note">
                 <Bot />
-                <span><b>Nexus sorts every selected file</b><small>Review before save · up to 5 files, 10 MB each · nothing is added until you approve</small></span>
+                <span><b>Nexus sorts files you add for analysis</b><small>Document photos stay on this device until you choose to share them.</small></span>
               </div>
               {(nexusImportNotice || nexusImportItems.length > 0) && <section className="nexus-document-intake nexus-document-review panel" aria-label="Nexus document review">
                 {nexusImportNotice && <p className="nexus-intake-notice">{nexusImportNotice}</p>}
@@ -3170,12 +3211,6 @@ function acknowledgeNativeShare(id: string) {
               </section>}
               {documentCategory !== "CVs" && <section className="document-register panel">
                 <div className="panel-head"><h2>{documentCategory === "All" ? "All documents" : documentCategory}</h2><p>Private files stored in your NOSMO Work record.</p></div>
-                {[
-                  ["CSCS Skilled Worker", "Card · valid until 18 Mar 2027", "VALID", "Cards & licences"],
-                  ["SMSTS Certificate", "Training · expires 04 Nov 2026", "EXPIRING", "Certificates & training"],
-                  ["Full UK Driving Licence", "Licence · no expiry stored", "NO EXPIRY", "Cards & licences"],
-                  ["Right to Work", "Private record · verification only", "PRIVATE", "ID / Right to Work"],
-                ].filter((doc) => documentCategory === "All" || doc[3] === documentCategory).map((doc) => <button key={doc[0]}><FileText/><span><b>{doc[0]}</b><small>{doc[1]}</small></span><em className={doc[2] === "EXPIRING" ? "pill amber" : doc[2] === "PRIVATE" ? "pill grey" : "pill green"}>{doc[2]}</em><ChevronRight/></button>)}
                 {smartDocuments.filter((document) => documentCategory === "All" || document.category === documentCategory).map((document) => {
                   const status = nexusDocumentStatus(document.status);
                   const detail = [nexusDocumentLabel(document.documentType), document.issuer, document.expiryDate ? `expires ${document.expiryDate}` : "", document.documentNumberMasked].filter(Boolean).join(" · ");
@@ -3184,7 +3219,7 @@ function acknowledgeNativeShare(id: string) {
                   </button>;
                 })}
                 {documentCategory === "All" && standaloneCvs.map((cv) => <button key={`all-${cv.id}`} onClick={() => { const url=URL.createObjectURL(cv.file); const link=window.document.createElement("a"); link.href=url; link.target="_blank"; link.rel="noopener noreferrer"; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }}><FileText/><span><b>{cv.title}</b><small>CV · {cv.file.name} · saved on this device</small></span><em className="pill green">READY</em><ChevronRight/></button>)}
-                {documentCategory === "Other" && documentCounts.Other === 0 && <div className="empty"><FileText/><b>No other documents yet</b><small>Add site evidence, references or another work document here.</small></div>}
+                {documentCounts[documentCategory] === 0 && <div className="empty"><FileText/><b>No documents saved here yet</b><small>Photograph a document or add an existing file.</small></div>}
               </section>}
             </>
           )}
@@ -3269,6 +3304,7 @@ function acknowledgeNativeShare(id: string) {
                   </label>
                   <div>
                     <h2>{profile.name || "NOSMO Worker"}</h2>
+                    {(placement.primaryTrade || placement.location) && <p>{[placement.primaryTrade, placement.location].filter(Boolean).join(" · ")}</p>}
                     {selectedJobTypes.length > 0 && <p>{selectedJobTypes.join(" · ")}</p>}
                     {profile.travel && <small><MapPin />{profile.travel}</small>}
                   </div>
@@ -3285,9 +3321,15 @@ function acknowledgeNativeShare(id: string) {
                       <small>ONE-TIME AGENCY CONNECTION</small>
                       <h3 id="worker-connection-title">Connect {connectionInvite.agency.name}?</h3>
                       <p>Approve recruiter-safe Work Profile access. Your live status will then update in Agency automatically; no availability messages are sent.</p>
-                      {(connectionInvite.suggestedTrade || connectionInvite.suggestedLocation) && <em>{[connectionInvite.suggestedTrade, connectionInvite.suggestedLocation].filter(Boolean).join(" · ")}</em>}
+                      {(connectionInvite.suggestedTrade || connectionInvite.suggestedLocation) && <em>Agency request: {[connectionInvite.suggestedTrade, connectionInvite.suggestedLocation].filter(Boolean).join(" · ")}</em>}
+                      <p><strong>Your profile:</strong> {[placement.displayName, placement.primaryTrade, placement.location, availabilityLabel].filter(Boolean).join(" · ")}</p>
+                      {(placement.preferredShifts || placement.preferredWork) && <p>{[placement.preferredShifts, placement.preferredWork].filter(Boolean).join(" · ")}</p>}
+                      {!placementHasDetails && <p>Add your name, trade and work area before connecting.</p>}
+                      {!placementHasAvailability && <p>Choose your availability below before connecting.</p>}
                     </div>
-                    <button type="button" disabled={connectingAgency} onClick={() => void acceptAgencyConnection()}>{connectingAgency ? "Connecting..." : "Connect agency"}</button>
+                    {!placementHasDetails
+                      ? <button type="button" onClick={() => setProfileModal(true)}>Edit work profile</button>
+                      : <button type="button" disabled={connectingAgency || !placementHasAvailability} onClick={() => void acceptAgencyConnection()}>{connectingAgency ? "Connecting..." : "Connect agency"}</button>}
                   </section>
                 )}
                 {!connectionInvite && pendingConnectionToken && availabilitySyncState === "sign-in-required" && (
@@ -3315,7 +3357,7 @@ function acknowledgeNativeShare(id: string) {
                     </div>
                     <div className="availability-picker card-availability-picker">
                       <button type="button" className="availability-led-trigger" aria-haspopup="menu" aria-expanded={availabilityMenu === "card"} onClick={() => setAvailabilityMenu(availabilityMenu === "card" ? null : "card")}>
-                        <i className={`availability-led ${availability}`} aria-hidden="true" /><span>{availabilityLabel}</span><ChevronDown />
+                        <i className={`availability-led ${availability ?? "unset"}`} aria-hidden="true" /><span>{availabilityLabel}</span><ChevronDown />
                       </button>
                       {availabilityMenu === "card" && <div className="availability-menu-popover" role="menu">
                         <button role="menuitemradio" aria-checked={availability === "green"} onClick={() => setAvailabilityState("green")}><i className={`availability-led green ${availability === "green" ? "lit" : "unlit"}`}/><span><b>Available</b><small>Ready for work now</small></span></button>
@@ -3349,7 +3391,7 @@ function acknowledgeNativeShare(id: string) {
                     {availabilitySyncState === "sign-in-required"
                       ? <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a>
                       : availabilitySyncState === "error"
-                        ? <button type="button" onClick={() => void syncAvailability(availability, profile.availableFrom)}>Retry</button>
+                        ? <button type="button" disabled={!placementHasAvailability} onClick={() => void syncAvailability(availability, profile.availableFrom, placementHasDetails ? profile : undefined)}>Retry</button>
                         : null}
                   </div>
                   {availabilitySyncState === "synced" && connectedAgencies.length > 0 && (
@@ -3374,6 +3416,8 @@ function acknowledgeNativeShare(id: string) {
                   {[
                     ["Email", profile.email],
                     ["Application email", profile.applicationEmail],
+                    ["Primary trade", profile.primaryTrade],
+                    ["Work area", profile.workArea],
                     ["Travel", profile.travel],
                     ["Preferred work", profile.preferredWork],
                     ["Preferred shifts", profile.preferredShifts],
@@ -3745,6 +3789,12 @@ function acknowledgeNativeShare(id: string) {
         <button className={active === "Apps" ? "on" : ""} onClick={() => setActive("Apps")}><Smartphone/>{ui.appsTitle}</button>
         <button className={active === "Settings" || active === "Integrations" ? "on" : ""} onClick={() => setActive("Settings")}><Settings/>{ui.settingsTitle}</button>
       </nav>
+      {documentPhoto && <LocalDocumentPhoto file={documentPhoto} onSave={fields => saveDocumentPhoto(documentPhoto, fields)} onClose={() => setDocumentPhoto(null)} />}
+      {documentPreview && <div className="backdrop" onMouseDown={() => setDocumentPreview(null)}>
+        <section className="modal document-photo-modal" role="dialog" aria-modal="true" aria-label={documentPreview.title} onMouseDown={event => event.stopPropagation()}>
+          <SitePhotoViewer blob={documentPreview.file} alt={documentPreview.title} onClose={() => setDocumentPreview(null)} />
+        </section>
+      </div>}
       {contactEditor && (
         <div className="backdrop" onMouseDown={() => setContactEditor(null)}>
           <form className="modal contact-tag-editor" onSubmit={saveContactTags} onMouseDown={(event) => event.stopPropagation()}>
@@ -4199,12 +4249,12 @@ function acknowledgeNativeShare(id: string) {
               />
             </label>
             <label>
-              Available from
-              <input
-                name="availableFrom"
-                type="date"
-                defaultValue={profile.availableFrom}
-              />
+              Primary trade
+              <input name="primaryTrade" maxLength={100} placeholder="e.g. Site joiner" defaultValue={profile.primaryTrade} />
+            </label>
+            <label>
+              Work town or area
+              <input name="workArea" maxLength={160} placeholder="e.g. Bradford or West Yorkshire" defaultValue={profile.workArea} />
             </label>
             <label>
               Travel

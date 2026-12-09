@@ -250,6 +250,23 @@ async function runHandoff() {
   assert.equal(visibleProfile.primaryTrade, "Joiner");
   assert.equal(visibleProfile.availability.availableFrom, "2030-06-03");
 
+  await firstWorker("PATCH", "/api/worker/status", {
+    displayName: "QA Worker A", primaryTrade: "Painter", targetRoles: ["Painter"], location: "Dundee",
+    preferredShifts: "Nights", preferredWork: "Contract", status: "available",
+    email: "private@example.invalid", documents: ["private-photo.pdf"],
+  });
+  await firstWorker("PATCH", "/api/worker/status", { status: "busy" });
+  const updatedProfile = (await leeds.call("GET", "/api/agency/candidates")).candidates[0];
+  assert.deepEqual(updatedProfile.locations, ["Dundee"]);
+  assert.equal(updatedProfile.displayName, "QA Worker A");
+  assert.equal(updatedProfile.primaryTrade, "Painter");
+  assert.deepEqual(updatedProfile.preferences.targetRoles, ["Painter"]);
+  assert.deepEqual(updatedProfile.preferences.employmentTypes, ["Contract"]);
+  assert.deepEqual(updatedProfile.availability.shifts, ["Nights"]);
+  assert.equal(updatedProfile.availability.status, "busy");
+  assert.doesNotMatch(JSON.stringify(updatedProfile), /private@example\.invalid|private-photo\.pdf/);
+  await firstWorker("PATCH", "/api/worker/status", { ...firstProfile, status: "ready_on_date", availableFrom: "2030-06-03" });
+
   await accept(firstWorker, await invite(bradford), firstProfile);
   await accept(secondWorker, await invite(leeds), secondProfile);
   await secondWorker("PATCH", "/api/worker/status", { ...secondProfile, status: "available" });

@@ -164,19 +164,18 @@ async function ensureWorker(
   const personId = found.personId ?? `worker-${found.digest.slice(0, 40)}`;
   const bindingId = `binding-${found.digest.slice(0, 48)}`;
   const selfInviteId = `self-${found.digest.slice(0, 48)}`;
-  const displayName =
-    clean(input.displayName, 160) ??
-    (identity.displayName.includes("@") ? "NOSMO Worker" : identity.displayName);
-  const primaryTrade = clean(input.primaryTrade, 160) ?? "Not set";
-  const location = clean(input.location, 160) ?? "Not set";
+  const suppliedName = clean(input.displayName, 160);
+  const primaryTrade = typeof input.primaryTrade === "string" ? clean(input.primaryTrade, 160) ?? "" : undefined;
+  const location = typeof input.location === "string" ? clean(input.location, 160) ?? "" : undefined;
+  const displayName = suppliedName ?? (identity.displayName.includes("@") ? "NOSMO Worker" : identity.displayName);
   const personRecord = JSON.stringify({
     schema: "nexus-person/v1",
     id: personId,
     displayName,
     personType: "worker",
     status: "active",
-    primaryRole: primaryTrade,
-    location,
+    primaryRole: primaryTrade ?? "",
+    location: location ?? "",
     sourceSystem: "nosmo-work",
   });
 
@@ -210,8 +209,8 @@ async function ensureWorker(
     tx`
       UPDATE nexus_pm_people
       SET
-        display_name = ${displayName},
-        record_json = ${personRecord}::jsonb,
+        display_name = COALESCE(${suppliedName ?? null}::text, display_name),
+        record_json = record_json || ${JSON.stringify({ displayName: suppliedName, primaryRole: primaryTrade, location })}::jsonb,
         persisted_at = now()
       WHERE person_id = ${personId}
     `,
@@ -228,7 +227,7 @@ async function ensureWorker(
     `,
   ]);
 
-  return { personId, selfInviteId, displayName, primaryTrade, location };
+  return { personId, selfInviteId, primaryTrade, location };
 }
 
 async function getStatus(request: Request): Promise<Response> {
@@ -279,43 +278,32 @@ async function updateStatus(request: Request): Promise<Response> {
   }
   const sql = getSql();
   const worker = await ensureWorker(sql, identity, body);
-  const existingRows = await sql`
-    SELECT record_json AS "record"
-    FROM nexus_person_work_profiles
-    WHERE person_id = ${worker.personId}
-    LIMIT 1
-  `;
-  const existing = asRecord(existingRows[0]?.record);
-  const existingPreferences = asRecord(existing.preferences);
   const roles = Array.isArray(body.targetRoles)
     ? body.targetRoles
         .map((role) => clean(role, 100))
         .filter((role): role is string => Boolean(role))
         .slice(0, 12)
-    : [];
-  const travel = clean(body.travel, 220) ?? "";
+    : worker.primaryTrade === undefined ? undefined : [worker.primaryTrade].filter(Boolean);
+  const travel = typeof body.travel === "string" ? clean(body.travel, 220) ?? "" : undefined;
   const workProfile = JSON.stringify({
-    ...existing,
     schema: "nexus-worker-recruiter-safe/v1",
     availability: {
-      ...asRecord(existing.availability),
       status,
       label: availabilityLabel(status, availableFrom),
       availableFrom,
-      preferredRadiusKm: 40,
-      workAway: /travel|nationwide|travelling/i.test(travel),
-      ownTransport: /driving licence|own transport/i.test(travel),
-      shifts: [clean(body.preferredShifts, 160)].filter(Boolean),
+      ...(travel !== undefined ? {
+        preferredRadiusKm: 40,
+        workAway: /travel|nationwide|travelling/i.test(travel),
+        ownTransport: /driving licence|own transport/i.test(travel),
+      } : {}),
+      shifts: typeof body.preferredShifts === "string" ? [clean(body.preferredShifts, 160)].filter(Boolean) : undefined,
     },
     preferences: {
-      ...existingPreferences,
       primaryTrade: worker.primaryTrade,
-      targetRoles: roles.length ? roles : [worker.primaryTrade],
-      employmentTypes: [clean(body.preferredWork, 160)].filter(Boolean),
-      locations: [worker.location].filter((value) => value !== "Not set"),
-      rate: asRecord(existingPreferences.rate),
+      targetRoles: roles,
+      employmentTypes: typeof body.preferredWork === "string" ? [clean(body.preferredWork, 160)].filter(Boolean) : undefined,
+      locations: worker.location === undefined ? undefined : [worker.location].filter(Boolean),
     },
-    readiness: asRecord(existing.readiness),
     updatedBy: "worker",
   });
   const eventId = `work-event-${crypto.randomUUID()}`;
@@ -339,7 +327,12 @@ async function updateStatus(request: Request): Promise<Response> {
       ON CONFLICT (person_id) DO UPDATE SET
         schema_version = EXCLUDED.schema_version,
         status = 'active',
-        record_json = EXCLUDED.record_json,
+        record_json = nexus_person_work_profiles.record_json || EXCLUDED.record_json || jsonb_build_object(
+          'availability',
+          COALESCE(NULLIF(nexus_person_work_profiles.record_json->'availability', 'null'::jsonb), '{}'::jsonb) || (EXCLUDED.record_json->'availability'),
+          'preferences',
+          COALESCE(NULLIF(nexus_person_work_profiles.record_json->'preferences', 'null'::jsonb), '{}'::jsonb) || (EXCLUDED.record_json->'preferences')
+        ),
         persisted_at = now()
     `,
     tx`
