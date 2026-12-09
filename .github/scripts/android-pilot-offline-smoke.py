@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 from pathlib import Path
+import re
 import subprocess
 from time import monotonic, sleep
 from xml.etree import ElementTree
@@ -24,20 +25,90 @@ def wait_for(check, description, timeout):
     raise SystemExit(f"Timed out waiting for {description}")
 
 
-def webview_has_text(serial, package, expected):
+def read_screen(serial):
     path = "/data/local/tmp/nosmo-offline-smoke.xml"
     adb(serial, "shell", "rm", "-f", path)
     adb(serial, "shell", "uiautomator", "dump", path)
-    screen = ElementTree.fromstring(adb(serial, "shell", "cat", path))
+    return ElementTree.fromstring(adb(serial, "shell", "cat", path))
+
+
+def has_label(node, label):
+    return any((node.get(attr) or "").strip() == label for attr in ("text", "content-desc"))
+
+
+def webview_has_text(serial, package, expected):
+    screen = read_screen(serial)
     for node in screen.iter("node"):
         if node.get("class") == "android.webkit.WebView" and node.get("package") == package:
-            if any(
-                (child.get(attribute) or "").strip() == expected
-                for child in node.iter("node")
-                for attribute in ("text", "content-desc")
-            ):
+            if any(has_label(child, expected) for child in node.iter("node")):
                 return True
     return False
+
+
+def tap_matching(serial, matches):
+    for node in read_screen(serial).iter("node"):
+        if node.get("enabled") != "true" or not matches(node):
+            continue
+        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
+        if right > left and bottom > top:
+            adb(serial, "shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            return True
+    return False
+
+
+def tap_worker(serial, label, package="tech.nosmo.work"):
+    wait_for(
+        lambda: tap_matching(serial, lambda node: node.get("package") == package and has_label(node, label)),
+        f"Worker control {label!r}", timeout=20,
+    )
+
+
+def verify_work_camera(serial):
+    package = "tech.nosmo.work"
+    camera_component = adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+                           "-a", "android.media.action.IMAGE_CAPTURE").splitlines()[-1]
+    if "/" not in camera_component:
+        raise SystemExit("The emulator does not have a camera for ACTION_IMAGE_CAPTURE")
+    camera_package = camera_component.split("/", 1)[0]
+
+    def camera_control(labels, ids=()):
+        return tap_matching(serial, lambda node: node.get("package") == camera_package and (
+            any(has_label(node, label) for label in labels) or node.get("resource-id", "").split("/")[-1] in ids
+        ))
+
+    def open_camera():
+        tap_worker(serial, "Take photo")
+        wait_for(lambda: any(node.get("package") == camera_package for node in read_screen(serial).iter("node")),
+                 "native Camera activity", timeout=25)
+
+    tap_worker(serial, "Apps")
+    tap_worker(serial, "Work Camera")
+    tap_worker(serial, "Site / project")
+    adb(serial, "shell", "input", "text", "Android%sCamera%sQA")
+    adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
+    open_camera()
+    adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda: webview_has_text(serial, package, "Take photo"), "Worker after camera cancellation", timeout=20)
+    if webview_has_text(serial, package, "Discard selection"):
+        raise SystemExit("Cancelling the camera should leave the draft without a photo")
+
+    open_camera()
+    wait_for(lambda: camera_control(("Take photo", "Shutter", "Capture"),
+                                   ("shutter_button", "capture_button")),
+             "native camera shutter", timeout=25)
+    wait_for(lambda: camera_control(("Done", "OK", "Use photo", "Confirm"),
+                                   ("done_button", "btn_done", "confirm_button"))
+             or webview_has_text(serial, package, "Discard selection"),
+             "photo confirmation or Worker preview", timeout=25)
+    wait_for(lambda: webview_has_text(serial, package, "Discard selection"), "captured image preview", timeout=20)
+    tap_worker(serial, "Save site photo")
+    wait_for(lambda: webview_has_text(serial, package, "Saved on this device."), "local photo save", timeout=20)
+    adb(serial, "shell", "am", "force-stop", package)
+    adb(serial, "shell", "am", "start", "-W", "-n", f"{package}/.MainActivity", timeout=45)
+    tap_worker(serial, "Apps")
+    tap_worker(serial, "Work Camera")
+    wait_for(lambda: webview_has_text(serial, package, "Site gallery (1)"), "saved photo after relaunch", timeout=25)
+    print("Worker: native camera cancellation, capture and offline persistence passed", flush=True)
 
 
 def verify_app(serial, apk, package, activity, expected):
@@ -70,6 +141,7 @@ def main():
 
     adb(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb(serial, "shell", "wm", "dismiss-keyguard")
+    adb(serial, "shell", "wm", "density", "320")
     adb(serial, "shell", "cmd", "connectivity", "airplane-mode", "enable")
     adb(serial, "shell", "svc", "wifi", "disable")
     adb(serial, "shell", "svc", "data", "disable")
@@ -77,6 +149,7 @@ def main():
         raise SystemExit("Could not put the emulator in airplane mode")
 
     verify_app(serial, args.worker, "tech.nosmo.work", ".MainActivity", "NOSMO Worker")
+    verify_work_camera(serial)
     verify_app(serial, args.agency, "tech.nosmo.agency", ".AgencyActivity", "Agency Desk")
 
 

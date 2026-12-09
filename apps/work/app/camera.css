@@ -32,7 +32,6 @@
   font-weight: 900; cursor: pointer;
 }
 .camera-capture { background: #202a36; color: #fff; }
-.camera-capture input { display: none; }
 .camera-save { margin-top: 12px; background: #f3c900; color: #161b22; }
 .camera-capture svg, .camera-save svg { width: 19px; }
 .camera-file { display: flex; align-items: center; gap: 11px; margin-top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }

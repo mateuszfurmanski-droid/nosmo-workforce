@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - pilot/worker-native-camera
+      - work/d01-photo-camera-qa
     paths:
       - apps/work/**
       - apps/agency/android-app/**
@@ -104,7 +105,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Install and open both APKs offline on Android API 36
+      - name: Verify offline launch and Worker camera on Android API 36
         timeout-minutes: 12
         shell: bash
         run: |
@@ -137,7 +138,7 @@ jobs:
           adb start-server
           log="$RUNNER_TEMP/nosmo-emulator.log"
           "$emulator" -avd nosmo-pilot -port 5554 -accel on \
-            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$log" 2>&1 &
+            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -camera-back emulated > "$log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           sleep 2

@@ -113,6 +113,15 @@ test("native chooser rejects untrusted origins, overlapping requests and file UR
   assert.match(activity, /File picker unavailable\./);
 });
 
+test("the D-01 export uses the Android document picker and the origin-scoped bridge", () => {
+  assert.match(activity, /addWebMessageListener\(this, "NosmoReviewDocument", setOf\(bundledApp.origin\)\)/);
+  assert.match(activity, /isMainFrame && bundledApp.owns\(sourceOrigin\) && bundledApp.owns\(view.url/);
+  assert.match(activity, /ActivityResultContracts.CreateDocument\("application\/json"\)/);
+  assert.match(activity, /pendingReviewDocument == null/);
+  assert.match(activity, /createReviewDocument.launch\("nosmo-door-d-01-review.json"\)/);
+  assert.match(activity, /uri.scheme != "content"/);
+});
+
 test("location permission is requested for the current Worker page and is never remembered by WebView", () => {
   assert.match(manifest, /android.permission.ACCESS_COARSE_LOCATION/);
   assert.doesNotMatch(manifest, /ACCESS_BACKGROUND_LOCATION/);
