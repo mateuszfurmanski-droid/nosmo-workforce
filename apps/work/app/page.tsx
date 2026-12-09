@@ -29,6 +29,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleUserRound,
+  ClipboardList,
   Clock3,
   DraftingCompass,
   Download,
@@ -1241,7 +1242,7 @@ export default function Home() {
     [oldCv, setOldCv] = useState<File | null>(null),
     [searchModal, setSearchModal] = useState(false),
     [askNexusModal, setAskNexusModal] = useState(false),
-    [workCameraModal, setWorkCameraModal] = useState(false),
+    [workCameraModal, setWorkCameraModal] = useState<false | "photo" | "snag">(false),
     [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [siteDiaryModal, setSiteDiaryModal] = useState(false),
     [profileModal, setProfileModal] = useState(false),
@@ -2954,7 +2955,7 @@ function acknowledgeNativeShare(id: string) {
                 ? <span className="worker-local-status">Offline</span>
                 : <a className="worker-account-signin" href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a>}
               <button type="button" className="worker-toolbar-search" aria-label={offlineWorker ? "Search saved documents" : "Open Ask Nexus"} aria-expanded={offlineWorker ? active === "Documents" && documentSearch !== null : askNexusModal} onClick={() => offlineWorker ? openDocuments(true) : setAskNexusModal(true)}><Search /></button>
-              <button type="button" className="worker-toolbar-search" aria-label="Open Work Camera" onClick={() => setWorkCameraModal(true)}><Camera /></button>
+              <button type="button" className="worker-toolbar-search" aria-label="Open Work Camera" onClick={() => setWorkCameraModal("photo")}><Camera /></button>
             </div>
           </div>
         </div>
@@ -3448,7 +3449,8 @@ function acknowledgeNativeShare(id: string) {
             <section className="worker-easy-mode" aria-labelledby="easy-mode-title">
               <div><h1 id="easy-mode-title">Easy Work Mode</h1><button type="button" onClick={() => setActive("Apps")}>All apps</button></div>
               <div className="worker-card-actions">
-                <button type="button" onClick={() => setWorkCameraModal(true)}><Camera /><span>{ui.workCamera}<small>Photo, level and note</small></span></button>
+                <button type="button" onClick={() => setWorkCameraModal("photo")}><Camera /><span>{ui.workCamera}<small>Photo, level and note</small></span></button>
+                <button type="button" onClick={() => setWorkCameraModal("snag")}><ClipboardList /><span>Snag List</span></button>
                 <button type="button" onClick={() => setSiteDiaryModal(true)}><CalendarDays /><span>Site Diary</span></button>
                 <button type="button" onClick={() => documentCameraInput.current?.click()}><FileText /><span>Scan document</span></button>
                 <button type="button" onClick={() => setSiteSafetyModal(true)}><ShieldCheck /><span>Site Safety</span></button>
@@ -3489,11 +3491,12 @@ function acknowledgeNativeShare(id: string) {
                     />
                   </span>
                 </label>
-                <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={() => setWorkCameraModal("photo")}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>setSiteDiaryModal(true)}><i className="nexus-command-icon"><CalendarDays/></i><span>Site Diary</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={() => setActive("Easy Work Mode")}><i className="nexus-command-icon"><Camera/></i><span>Easy Work Mode</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={() => setWorkCameraModal("snag")}><i className="nexus-command-icon"><ClipboardList/></i><span>Snag List</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
               <details className="nexus-command-disclosure">
@@ -3976,7 +3979,7 @@ function acknowledgeNativeShare(id: string) {
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
           <section className="work-camera-modal" role="dialog" aria-modal="true" aria-label={ui.workCamera} onMouseDown={(e) => e.stopPropagation()}>
             <header><h2>{ui.workCamera}</h2><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
-            <SiteEvidence/>
+            <SiteEvidence initialSnag={workCameraModal === "snag"}/>
             <small className="camera-privacy"><ShieldCheck/>Photos stay on this device. Export a copy before clearing app data.</small>
           </section>
         </div>

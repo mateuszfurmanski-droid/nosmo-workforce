@@ -33,6 +33,7 @@
 }
 .camera-capture { background: #202a36; color: #fff; }
 .work-camera-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.site-evidence-photo { width: 100%; max-height: 250px; object-fit: contain; }
 .site-photo-details { margin-top: 9px; padding: 7px 0; }
 .site-photo-details summary { cursor: pointer; }
 .level-camera { margin-top: 12px; }
@@ -44,6 +45,89 @@
 .dictation-controls button, .level-camera button, .document-scan-tools button { min-height: 38px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .dictation-controls button { display: inline-flex; align-items: center; gap: 5px; }
 .dictation-controls button svg { width: 15px; height: 15px; }
+.camera-mode-switch {
+  display: flex;
+  gap: 5px;
+  margin-top: 10px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.camera-mode-switch > button {
+  flex: 1;
+  min-height: 42px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+.camera-mode-switch > button[aria-pressed="true"] {
+  border-color: var(--line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.snag-auto-dictate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  font-size: 13px;
+}
+.snag-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.snag-preview > .site-evidence-photo {
+  width: 64px;
+  height: 56px;
+  border-radius: 6px;
+}
+.snag-list { margin-top: 16px; }
+.snag-list table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-bottom: 13px;
+  background: var(--surface);
+}
+.snag-list caption {
+  padding: 8px 10px;
+  background: var(--surface-soft);
+  text-align: left;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.snag-list :is(th, td) {
+  padding: 6px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.snag-list th:first-child { width: 70px; }
+.snag-list td p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.snag-list td time { color: var(--muted); font-size: 11px; }
+.snag-thumbnail {
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface-soft);
+}
+.snag-thumbnail > .site-evidence-photo {
+  display: block;
+  height: 48px;
+  object-fit: cover;
+}
 .document-scan-tools summary { cursor: pointer; padding: 6px 0; }
 .camera-save { margin-top: 12px; background: #f3c900; color: #161b22; }
 .camera-capture svg, .camera-save svg { width: 19px; }

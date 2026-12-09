@@ -33,13 +33,14 @@ test("command deck puts four work tools first and folds connected services", () 
 
 test("all required modules retain their real destinations", () => {
   for (const label of [
-    "Drawings", "Nexus Upload", "Work Camera", "Private Vault", "Manage apps & imports",
+    "Drawings", "Nexus Upload", "Work Camera", "Snag List", "Private Vault", "Manage apps & imports",
     "Gmail", "WhatsApp", "Call", "Messages", "Indeed",
     "LinkedIn", "Reed", "Totaljobs", "CV-Library", "Drive", "Calendar", "CSCS / CITB",
   ]) assert.match(page, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
   assert.match(page, /setActive\("Drawings"\)/);
-  assert.match(page, /setWorkCameraModal\(true\)/);
+  assert.match(page, /setWorkCameraModal\("photo"\)/);
+  assert.match(page, /setWorkCameraModal\("snag"\)/);
   assert.match(page, /setDocumentCategory\("ID \/ Right to Work"\);setActive\("Documents"\)/);
   assert.match(page, /onClick=\{openIntegrations\}/);
   assert.match(page, /analyseNexusFiles\(files\)/);

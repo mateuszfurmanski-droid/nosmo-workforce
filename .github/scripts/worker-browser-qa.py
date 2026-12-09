@@ -135,10 +135,10 @@ try:
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
     modules = driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')
-    assert len(modules) == 7, [module.text for module in modules]
+    assert len(modules) == 8, [module.text for module in modules]
     module_labels = [module.text.strip() for module in modules]
     assert module_labels[2:5] == ["Work Camera", "Site Safety", "Site Diary"], module_labels
-    assert module_labels[-1] == "Easy Work Mode", module_labels
+    assert module_labels[-2:] == ["Easy Work Mode", "Snag List"], module_labels
 
     def open_tool(name, selector):
         driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
@@ -246,6 +246,46 @@ try:
     preview = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
     assert preview.find_element(By.TAG_NAME, "img").get_attribute("alt") == "QA CSCS photo"
     driver.execute_script("arguments[0].click()", preview.find_element(By.XPATH, ".//button[.='Close photo']"))
+
+    snag_list = open_tool("Snag List", gallery_selector)
+    driver.execute_script("""
+      const responses = ['Level 2, Room 204', 'Door binds at the head', 'Missing fixing on the hinge', 'Repair the header'];
+      window.NosmoDictation = {
+        onmessage: null,
+        postMessage(message) {
+          if (message === 'en-GB') {
+            setTimeout(() => this.onmessage?.({data: JSON.stringify({text: responses.shift()})}), 20);
+          }
+        },
+      };
+    """)
+    location = snag_list.find_element(By.CSS_SELECTOR, "input[required]")
+    snag_list.find_element(By.CSS_SELECTOR, 'input[list="snag-projects"]').send_keys("QA Refurb")
+    snag_list.find_element(By.XPATH, ".//button[.='Dictate location']").click()
+    wait.until(lambda browser: location.get_attribute("value") == "Level 2, Room 204")
+    for description in ("Door binds at the head", "Missing fixing on the hinge", "Repair the header"):
+        if description == "Repair the header":
+            location.clear()
+            location.send_keys("Ground floor, Lobby")
+        capture = snag_list.find_element(By.CSS_SELECTOR, 'input[capture="environment"]')
+        driver.execute_script("arguments[0].style.display='block'", capture)
+        capture.send_keys(str(fixture.resolve()))
+        wait.until(lambda browser: snag_list.find_element(By.TAG_NAME, "textarea").get_attribute("value") == description)
+        snag_save = snag_list.find_element(By.CSS_SELECTOR, ".camera-save")
+        wait.until(lambda browser: snag_save.is_enabled())
+        driver.execute_script("arguments[0].click()", snag_save)
+        wait.until(lambda browser: "Snag saved in" in snag_list.text)
+        assert location.get_attribute("value") != ""
+    driver.refresh()
+    settled()
+    snag_list = open_tool("Snag List", gallery_selector)
+    wait.until(lambda browser: "Snag List (3)" in snag_list.text)
+    assert len(snag_list.find_elements(By.CSS_SELECTOR, "table")) == 2
+    assert [caption.text for caption in snag_list.find_elements(By.CSS_SELECTOR, "caption")] == [
+        "QA Refurb · Ground floor, Lobby", "QA Refurb · Level 2, Room 204"
+    ]
+    assert [len(table.find_elements(By.CSS_SELECTOR, "tbody tr")) for table in snag_list.find_elements(By.CSS_SELECTOR, "table")] == [1, 2]
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
 
     safety_selector = '[aria-label="Site Safety draft register"]'
     safety = open_tool("Site Safety", safety_selector)
