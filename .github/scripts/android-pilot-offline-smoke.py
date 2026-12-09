@@ -80,8 +80,7 @@ def tap_site_field(serial, package):
     ))
 
 
-def verify_work_camera(serial):
-    package = "tech.nosmo.work"
+def verify_work_camera(serial, package):
     camera_component = adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief",
                            "-a", "android.media.action.IMAGE_CAPTURE").splitlines()[-1]
     if "/" not in camera_component:
@@ -94,12 +93,12 @@ def verify_work_camera(serial):
         ))
 
     def open_camera():
-        tap_worker(serial, "Take photo")
+        tap_worker(serial, "Take photo", package)
         wait_for(lambda: any(node.get("package") == camera_package for node in read_screen(serial).iter("node")),
                  "native Camera activity", timeout=25)
 
-    tap_worker(serial, "Apps")
-    tap_worker(serial, "Work Camera")
+    tap_worker(serial, "Apps", package)
+    tap_worker(serial, "Work Camera", package)
     wait_for(lambda: webview_has_text(serial, package, "Work photos only"), "Work Camera dialog", timeout=20)
     wait_for(lambda: tap_site_field(serial, package), "site input in Work Camera", timeout=20)
     adb(serial, "shell", "input", "text", "Android%sCamera%sQA")
@@ -119,12 +118,12 @@ def verify_work_camera(serial):
              or webview_has_text(serial, package, "Discard selection"),
              "photo confirmation or Worker preview", timeout=25)
     wait_for(lambda: webview_has_text(serial, package, "Discard selection"), "captured image preview", timeout=20)
-    tap_worker(serial, "Save site photo", scroll=True)
+    tap_worker(serial, "Save site photo", package, scroll=True)
     wait_for(lambda: webview_has_text(serial, package, "Saved on this device."), "local photo save", timeout=20)
     adb(serial, "shell", "am", "force-stop", package)
-    adb(serial, "shell", "am", "start", "-W", "-n", f"{package}/.MainActivity", timeout=45)
-    tap_worker(serial, "Apps")
-    tap_worker(serial, "Work Camera")
+    adb(serial, "shell", "am", "start", "-W", "-n", f"{package}/tech.nosmo.work.MainActivity", timeout=45)
+    tap_worker(serial, "Apps", package)
+    tap_worker(serial, "Work Camera", package)
     wait_for(lambda: webview_has_text(serial, package, "Site gallery (1)"), "saved photo after relaunch", timeout=25)
     print("Worker: native camera cancellation, capture and offline persistence passed", flush=True)
 
@@ -147,6 +146,7 @@ def main():
     parser.add_argument("serial")
     parser.add_argument("worker", type=Path)
     parser.add_argument("agency", type=Path)
+    parser.add_argument("--fold-qa", type=Path)
     args = parser.parse_args()
     serial = args.serial
 
@@ -166,9 +166,18 @@ def main():
     if adb(serial, "shell", "settings", "get", "global", "airplane_mode_on") != "1":
         raise SystemExit("Could not put the emulator in airplane mode")
 
-    verify_app(serial, args.worker, "tech.nosmo.work", ".MainActivity", "NOSMO Worker")
+    worker_package = "tech.nosmo.work"
+    verify_app(serial, args.worker, worker_package, ".MainActivity", "NOSMO Worker")
+    camera_package = worker_package
+    if args.fold_qa:
+        camera_package = "tech.nosmo.work.qa"
+        verify_app(serial, args.fold_qa, camera_package, "tech.nosmo.work.MainActivity", "NOSMO Worker")
+        for package in (worker_package, camera_package):
+            if not adb(serial, "shell", "pm", "path", package).startswith("package:"):
+                raise SystemExit(f"Missing side-by-side install for {package}")
+        print("Worker and Worker QA coexist as separate packages", flush=True)
     try:
-        verify_work_camera(serial)
+        verify_work_camera(serial, camera_package)
     except (SystemExit, subprocess.SubprocessError):
         # Only this disposable emulator with synthetic data is used by this test.
         try:
