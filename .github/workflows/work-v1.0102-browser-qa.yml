@@ -11,6 +11,7 @@ on:
       - worker-site-diary-p1
       - work/d01-photo-camera-qa
       - work/worker-agency-readiness
+      - work/worker-fold-ui
     paths:
       - apps/work/**
       - .github/scripts/worker-browser-qa.py

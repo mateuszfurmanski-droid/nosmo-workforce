@@ -70,8 +70,8 @@ def main():
     check_agency_bundle(args.agency, args.agency_public)
     if args.fold_qa:
         verify_apk(
-            args.fold_qa, args.build_tools, "tech.nosmo.work.qa", "nexus_brain_launcher.png",
-            "tech.nosmo.work.MainActivity", label="NOSMO Worker QA",
+            args.fold_qa, args.build_tools, "tech.nosmo.work.qa.fold", "nexus_brain_launcher.png",
+            "tech.nosmo.work.MainActivity", label="NOSMO Worker QA Fold",
         )
         check_worker_bundle(args.fold_qa)
 

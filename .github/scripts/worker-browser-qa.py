@@ -135,9 +135,10 @@ try:
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
     modules = driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')
-    assert len(modules) == 6, [module.text for module in modules]
+    assert len(modules) == 7, [module.text for module in modules]
     module_labels = [module.text.strip() for module in modules]
     assert module_labels[2:5] == ["Work Camera", "Site Safety", "Site Diary"], module_labels
+    assert module_labels[-1] == "Easy Work Mode", module_labels
 
     def open_tool(name, selector):
         driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
@@ -151,8 +152,9 @@ try:
     fixture = ARTIFACTS / "test-site-evidence.png"
     import base64
     fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
-    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
-    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    driver.execute_script("arguments[0].open=true", gallery.find_element(By.CSS_SELECTOR, ".site-photo-details"))
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Site / project"]').send_keys("QA Site A")
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Object / location"]').send_keys("Door D-017")
     from selenium.webdriver.support.ui import Select
     Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("before")
     gallery.find_element(By.CSS_SELECTOR, "textarea").send_keys("QA evidence")
@@ -174,8 +176,9 @@ try:
     driver.execute_script("arguments[0].click()", viewer.find_element(By.CSS_SELECTOR, '[aria-label="Zoom in"]'))
     wait.until(lambda browser: viewer.find_element(By.TAG_NAME, "output").text == "150%")
     driver.execute_script("arguments[0].click()", viewer.find_element(By.XPATH, ".//button[.='Close photo']"))
-    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
-    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    driver.execute_script("arguments[0].open=true", gallery.find_element(By.CSS_SELECTOR, ".site-photo-details"))
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Site / project"]').send_keys("QA Site A")
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Object / location"]').send_keys("Door D-017")
     Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("after")
     upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
     driver.execute_script("arguments[0].style.display='block'", upload)
@@ -184,7 +187,7 @@ try:
     wait.until(lambda browser: save.is_enabled())
     driver.execute_script("arguments[0].click()", save)
     wait.until(lambda browser: "Site gallery (2)" in gallery.text)
-    compare = gallery.find_element(By.TAG_NAME, "details")
+    compare = gallery.find_element(By.CSS_SELECTOR, ".site-photo-comparison")
     driver.execute_script("arguments[0].open=true", compare)
     choices = compare.find_elements(By.TAG_NAME, "select")
     Select(choices[0]).select_by_index(1)
@@ -220,7 +223,7 @@ try:
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".documents-page-head"))
     assert "CSCS Skilled Worker" not in driver.find_element(By.CSS_SELECTOR, ".document-register").text
-    camera = driver.find_element(By.CSS_SELECTOR, ".documents-file-actions input[capture=environment]")
+    camera = driver.find_element(By.CSS_SELECTOR, "input[capture=environment]")
     driver.execute_script("arguments[0].hidden=false", camera)
     camera.send_keys(str(fixture.resolve()))
     document_form = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, "form.document-photo-modal"))

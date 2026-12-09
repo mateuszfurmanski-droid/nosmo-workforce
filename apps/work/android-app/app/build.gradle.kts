@@ -28,8 +28,8 @@ android {
     buildTypes {
         create("foldQa") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".qa"
-            manifestPlaceholders["workAppLabel"] = "NOSMO Worker QA"
+            applicationIdSuffix = ".qa.fold"
+            manifestPlaceholders["workAppLabel"] = "NOSMO Worker QA Fold"
             buildConfigField("String", "WORK_WEB_HOST", "\"work.qa.nosmo.invalid\"")
         }
         release {

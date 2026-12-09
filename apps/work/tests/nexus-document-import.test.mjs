@@ -15,7 +15,7 @@ test("Documents exposes one universal Nexus intake with review before save", () 
 });
 
 test("document photos have a direct local camera entry and new profiles contain no sample credentials", () => {
-  assert.match(page, /Photograph document/);
+  assert.match(page, /Scan document/);
   assert.match(page, /ref=\{documentCameraInput\}[^>]*capture="environment"/);
   assert.match(page, /await saveLocalFile\(smartDocumentStorageKey\(record\), file\)/);
   assert.match(page, /status: "unknown"/);

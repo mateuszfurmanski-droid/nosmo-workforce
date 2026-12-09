@@ -73,13 +73,6 @@ def tap_worker(serial, label, package="tech.nosmo.work", scroll=False):
     )
 
 
-def tap_site_field(serial, package):
-    # Editable nodes can expose their current value in place of the accessible name.
-    return tap_matching(serial, lambda node: node.get("package") == package and (
-        has_label(node, "Site / project") or node.get("class") == "android.widget.EditText"
-    ))
-
-
 def verify_work_camera(serial, package):
     camera_component = adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief",
                            "-a", "android.media.action.IMAGE_CAPTURE").splitlines()[-1]
@@ -100,9 +93,6 @@ def verify_work_camera(serial, package):
     tap_worker(serial, "Apps", package)
     tap_worker(serial, "Work Camera", package)
     wait_for(lambda: webview_has_text(serial, package, "Work photos only"), "Work Camera dialog", timeout=20)
-    wait_for(lambda: tap_site_field(serial, package), "site input in Work Camera", timeout=20)
-    adb(serial, "shell", "input", "text", "Android%sCamera%sQA")
-    adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
     open_camera()
     adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda: webview_has_text(serial, package, "Take photo"), "Worker after camera cancellation", timeout=20)
@@ -141,6 +131,13 @@ def verify_app(serial, apk, package, activity, expected):
     print(f"{package}: APK installed and {expected!r} rendered offline", flush=True)
 
 
+def verify_level_camera(serial, package):
+    tap_worker(serial, "Level camera", package, scroll=True)
+    tap_worker(serial, "Capture photo", package, scroll=True)
+    wait_for(lambda: webview_has_text(serial, package, "Discard selection"), "level-camera photo preview", timeout=20)
+    print("Worker QA: live camera preview and capture passed", flush=True)
+
+
 def main():
     parser = ArgumentParser(description="Install the pilot debug APKs on a disposable API 36 emulator.")
     parser.add_argument("serial")
@@ -170,14 +167,17 @@ def main():
     verify_app(serial, args.worker, worker_package, ".MainActivity", "NOSMO Worker")
     camera_package = worker_package
     if args.fold_qa:
-        camera_package = "tech.nosmo.work.qa"
+        camera_package = "tech.nosmo.work.qa.fold"
         verify_app(serial, args.fold_qa, camera_package, "tech.nosmo.work.MainActivity", "NOSMO Worker")
         for package in (worker_package, camera_package):
             if not adb(serial, "shell", "pm", "path", package).startswith("package:"):
                 raise SystemExit(f"Missing side-by-side install for {package}")
         print("Worker and Worker QA coexist as separate packages", flush=True)
     try:
+        adb(serial, "shell", "pm", "grant", camera_package, "android.permission.CAMERA")
         verify_work_camera(serial, camera_package)
+        if args.fold_qa:
+            verify_level_camera(serial, camera_package)
     except (SystemExit, subprocess.SubprocessError):
         # Only this disposable emulator with synthetic data is used by this test.
         try:

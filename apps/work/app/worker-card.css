@@ -1,0 +1,319 @@
+.work .worker-toolbar {
+  padding: 0 14px;
+}
+
+.worker-toolbar-inner {
+  width: min(100%, 680px);
+  min-height: 56px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.worker-brand,
+.worker-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.worker-brand {
+  color: var(--ink);
+  font-size: 14px;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+}
+
+.worker-brand-mark {
+  width: 44px;
+  height: 26px;
+  flex: none;
+  background: var(--accent);
+  mask: url("/brand-light/nexus-logo-ui-mark-n-light.png") center / contain no-repeat;
+}
+
+.worker-toolbar-search,
+.worker-toolbar .worker-account-signin {
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.worker-toolbar-search {
+  width: 44px;
+  padding: 0;
+}
+
+.worker-toolbar-search svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.8;
+}
+
+.worker-local-status {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.profile.panel.worker-profile {
+  width: min(100%, 680px);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.worker-profile .profile-top {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.worker-profile .profile-photo-picker {
+  width: 48px;
+  height: 48px;
+}
+
+.worker-profile .profile-photo-circle {
+  border: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+  font-size: 14px;
+}
+
+.worker-profile .profile-photo-picker > i {
+  width: 20px;
+  height: 20px;
+  right: -2px;
+  bottom: -2px;
+}
+
+.worker-profile .profile-photo-picker > i svg {
+  width: 10px;
+  height: 10px;
+}
+
+.worker-profile .profile-top h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 720;
+  overflow-wrap: anywhere;
+}
+
+.worker-profile .profile-top p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.worker-profile .profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.worker-profile .profile-actions > button {
+  min-height: 38px;
+  border-radius: 9px;
+  padding-inline: 9px;
+}
+
+.worker-profile .availability-command {
+  padding: 10px 16px;
+}
+
+.worker-profile .availability-command-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.worker-profile .card-availability-picker {
+  width: auto;
+  min-width: min(165px, 58%);
+}
+
+.worker-profile .availability-led-trigger {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 9px;
+}
+
+.worker-profile .availability-led.unset {
+  --led-color: var(--muted);
+  box-shadow: none !important;
+}
+
+.worker-profile .availability-sync-row {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+.worker-profile .availability-sync-row > :is(button, a) {
+  grid-column: auto;
+  width: auto;
+  border-radius: 8px;
+}
+
+.worker-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 16px 14px;
+}
+
+.worker-profile .worker-card-actions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.worker-easy-mode {
+  width: min(100%, 680px);
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.worker-easy-mode > div:first-child {
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.worker-easy-mode h1 { font-size: 18px; margin: 0; }
+.worker-easy-mode > div:first-child button {
+  min-height: 38px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.worker-card-actions > button {
+  min-width: 0;
+  min-height: 54px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.worker-card-actions > button:first-child {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+.worker-card-actions > button > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.7;
+}
+
+.worker-card-actions > button > svg:last-child {
+  width: 14px;
+  margin-left: auto;
+}
+
+.worker-card-actions small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.worker-profile .worker-card-details > summary {
+  min-height: 45px;
+  padding-inline: 16px;
+}
+
+.worker-document-search {
+  width: min(100%, 1040px);
+  min-height: 44px;
+  margin: 0 auto 10px;
+  padding-inline: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.worker-document-search svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.worker-document-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+}
+
+.worker-document-empty {
+  padding-inline: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+[data-skin] .bottom-nav.worker-bottom-nav {
+  min-height: 62px;
+  height: auto;
+  padding: 4px 8px max(4px, env(safe-area-inset-bottom));
+}
+
+[data-skin] .bottom-nav.worker-bottom-nav button {
+  min-height: 49px;
+  height: auto;
+  gap: 4px;
+}
+
+[data-skin] .bottom-nav.worker-bottom-nav button > svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}
+
+@media (max-width: 380px) {
+  .worker-profile .profile-top { padding-inline: 12px; }
+  .worker-profile .profile-actions > .share-profile { padding-inline: 5px; }
+  .worker-profile .availability-command,
+  .worker-card-actions { padding-inline: 12px; }
+  .worker-profile .worker-card-actions { grid-template-columns: 1fr 1fr; }
+  .worker-profile .worker-card-actions > button:first-child { grid-column: 1 / -1; }
+}

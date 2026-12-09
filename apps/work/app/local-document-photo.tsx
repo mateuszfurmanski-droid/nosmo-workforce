@@ -20,7 +20,7 @@ export type LocalDocumentPhotoFields = {
 
 export default function LocalDocumentPhoto({ file, onSave, onClose }: {
   file: File;
-  onSave: (fields: LocalDocumentPhotoFields) => Promise<void>;
+  onSave: (file: File, fields: LocalDocumentPhotoFields) => Promise<void>;
   onClose: () => void;
 }) {
   const [url, setUrl] = useState("");
@@ -30,12 +30,40 @@ export default function LocalDocumentPhoto({ file, onSave, onClose }: {
   const [expiry, setExpiry] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [rotation, setRotation] = useState(0);
+  const [horizontalCrop, setHorizontalCrop] = useState(0);
+  const [verticalCrop, setVerticalCrop] = useState(0);
+  const preview = useRef<HTMLImageElement>(null);
   const pending = useRef(false);
   useEffect(() => {
     const src = URL.createObjectURL(file);
     setUrl(src);
     return () => URL.revokeObjectURL(src);
   }, [file]);
+
+  async function scanImage() {
+    const source = preview.current;
+    if (!source || (!rotation && !horizontalCrop && !verticalCrop)) return file;
+    const insetX = Math.round(source.naturalWidth * horizontalCrop / 100);
+    const insetY = Math.round(source.naturalHeight * verticalCrop / 100);
+    const width = Math.max(1, source.naturalWidth - 2 * insetX);
+    const height = Math.max(1, source.naturalHeight - 2 * insetY);
+    const scale = Math.min(1, 2400 / Math.max(width, height));
+    const swap = rotation % 180 !== 0;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round((swap ? height : width) * scale));
+    canvas.height = Math.max(1, Math.round((swap ? width : height) * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Document canvas unavailable");
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(rotation * Math.PI / 180);
+    ctx.drawImage(source, insetX, insetY, width, height, -width * scale / 2, -height * scale / 2, width * scale, height * scale);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => {
+      if (value) resolve(value);
+      else reject(new Error("Document image could not be encoded"));
+    }, "image/jpeg", 0.92));
+    return new File([blob], "document-scan.jpg", { type: "image/jpeg" });
+  }
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,7 +76,7 @@ export default function LocalDocumentPhoto({ file, onSave, onClose }: {
     setSaving(true);
     setError("");
     try {
-      await onSave({ title: title.trim(), documentType: type, category: choices[type].category, expiryDate: expiry });
+      await onSave(await scanImage(), { title: title.trim(), documentType: type, category: choices[type].category, expiryDate: expiry });
       onClose();
     } catch {
       setError("The document could not be saved on this device.");
@@ -71,7 +99,13 @@ export default function LocalDocumentPhoto({ file, onSave, onClose }: {
         <button className="primary" type="submit" disabled={saving || !loaded || !title.trim()}>Save on this device</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {url && <img src={url} alt="Document photo preview" onLoad={() => setLoaded(true)} onError={() => setError("This photo could not be opened. Take another photo.")} />}
+      <details className="document-scan-tools">
+        <summary>Crop and rotate</summary>
+        <button type="button" disabled={!loaded || saving} onClick={() => setRotation(value => (value + 90) % 360)}>Rotate 90°</button>
+        <label>Crop sides<input type="range" min={0} max={35} value={horizontalCrop} onChange={event => setHorizontalCrop(event.target.valueAsNumber)} /></label>
+        <label>Crop top and bottom<input type="range" min={0} max={35} value={verticalCrop} onChange={event => setVerticalCrop(event.target.valueAsNumber)} /></label>
+      </details>
+      {url && <img ref={preview} src={url} alt="Document photo preview" style={{rotate: `${rotation}deg`, clipPath: `inset(${verticalCrop}% ${horizontalCrop}%)`}} onLoad={() => setLoaded(true)} onError={() => setError("This photo could not be opened. Take another photo.")} />}
     </form>
   </div>;
 }

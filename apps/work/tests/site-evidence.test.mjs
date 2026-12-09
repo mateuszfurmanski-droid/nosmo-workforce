@@ -9,7 +9,7 @@ test("Work Camera opens the site evidence gallery", () => {
 });
 test("Photos and site metadata commit in the same IndexedDB record", () => {
   assert.match(evidence, /indexedDB\.open\(DB, 1\)/);
-  assert.match(evidence, /site: site\.trim\(\), object: object\.trim\(\), note: note\.trim\(\)/);
+  assert.match(evidence, /site: site\.trim\(\) \|\| "Unassigned", object: object\.trim\(\), note: note\.trim\(\)/);
   assert.match(evidence, /await storeEvidence\(record\)/);
   assert.match(evidence, /tx\.oncomplete = \(\) => resolve\(req\.result\)/);
   assert.match(evidence, /store\.add\(record\)/);

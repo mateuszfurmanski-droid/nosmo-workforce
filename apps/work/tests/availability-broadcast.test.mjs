@@ -9,7 +9,8 @@ const route = await readFile(new URL("../app/api/worker/[...path]/route.ts", imp
 
 test("Worker Card has one live status control instead of an agency broadcast", () => {
   assert.match(page, /className="availability-command"/);
-  assert.match(page, /One status\. Connected agencies update automatically\./);
+  assert.match(page, /Your live status will then update in Agency automatically/);
+  assert.match(page, /!offlineWorker && availabilitySyncState !== "saved"/);
   assert.match(page, /className={`availability-sync-row \$\{availabilitySyncState\}`}/);
   assert.equal((page.match(/availability-led-trigger/g) || []).length, 1);
   assert.doesNotMatch(page, /availability-broadcast-cta/);

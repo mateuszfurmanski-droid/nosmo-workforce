@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import JSZip from "jszip";
 import SitePhotoViewer from "./site-photo-viewer";
 import PhotoMarkup from "./site-photo-markup";
+import DictateNote from "./dictate-note";
+import LevelCamera from "./level-camera";
 import {downloadSiteReport,renderSiteReport,reportPhoto,type ReportItem} from "./site-report";
 
 type Evidence = {
@@ -90,6 +92,7 @@ export default function SiteEvidence() {
   const [object, setObject] = useState("");
   const [note, setNote] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
+  const [levelCamera, setLevelCamera] = useState(false);
   const [category, setCategory] = useState<NonNullable<Evidence["category"]>>("progress");
   const [location, setLocation] = useState<Evidence["location"]>();
   const [locating, setLocating] = useState(false);
@@ -135,11 +138,11 @@ export default function SiteEvidence() {
     }, () => { if (request === locationRequest.current) { setLocating(false); setError("Location not obtained. You may save without it."); } }, {enableHighAccuracy:true,timeout:10000,maximumAge:0});
   }
   async function save() {
-    if (!ready || !photo || !site.trim() || pending.current) return;
+    if (!ready || !photo || pending.current) return;
     pending.current = true; setBusy(true); setError(""); setMessage("");
     try {
       const record: Evidence = {
-        id: crypto.randomUUID(), site: site.trim(), object: object.trim(), note: note.trim(),
+        id: crypto.randomUUID(), site: site.trim() || "Unassigned", object: object.trim(), note: note.trim(),
         recordedAt: new Date().toISOString(), originalName: photo.name, photo, category, location
       };
       await storeEvidence(record);
@@ -261,19 +264,24 @@ export default function SiteEvidence() {
   const fieldStyle = {display:"grid",gap:4,marginTop:10};
   const inputStyle = {width:"100%",minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)",boxSizing:"border-box" as const};
   return <div aria-label="Site photo evidence">
-    <p>Keep work photos by site and object. Local storage only; no cloud sync. Export important evidence before clearing app data.</p>
-    <label style={fieldStyle}>Site / project (required)<input aria-label="Site / project" style={inputStyle} value={site} maxLength={120} onChange={e=>setSite(e.target.value)} disabled={busy}/></label>
-    <label style={fieldStyle}>Object / location (optional)<input style={inputStyle} value={object} maxLength={120} placeholder="e.g. Door D-017" onChange={e=>setObject(e.target.value)} disabled={busy}/></label>
-    <label style={fieldStyle}>Photo type<select style={inputStyle} value={category} disabled={busy} onChange={e=>setCategory(e.target.value as NonNullable<Evidence["category"]>)}><option value="progress">Progress</option><option value="before">Before</option><option value="after">After</option><option value="defect">Defect / snag</option><option value="delivery">Delivery</option></select></label>
-    <label style={fieldStyle}>Notes<textarea style={inputStyle} value={note} maxLength={1000} onChange={e=>setNote(e.target.value)} disabled={busy}/></label>
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:12}}>
+    <div className="work-camera-actions">
       <button className="camera-capture" type="button" disabled={busy} onClick={() => cameraInput.current?.click()}>Take photo</button>
       <input ref={cameraInput} type="file" accept="image/*" capture="environment" style={{display:"none"}} disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/>
+      <button className="camera-capture" type="button" disabled={busy || levelCamera} onClick={() => setLevelCamera(true)}>Level camera</button>
       <button className="camera-capture" type="button" disabled={busy} onClick={() => galleryInput.current?.click()}>Import photo</button>
       <input ref={galleryInput} type="file" accept="image/*" style={{display:"none"}} disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/>
     </div>
-    {photo && <div style={{marginTop:10}}><button type="button" disabled={busy || locating} onClick={locate}>{locating?"Getting location…":"Attach current GPS (optional)"}</button>{location && <p>Location at tagging: {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)} (±{Math.round(location.accuracy)} m) <button type="button" disabled={busy} onClick={()=>setLocation(undefined)}>Remove GPS</button></p>}</div>}
-    <button type="button" className="camera-save" disabled={!ready || !photo || !site.trim() || busy || locating} onClick={save}>{busy ? "Working…" : "Save site photo"}</button>
+    {levelCamera && <LevelCamera onClose={() => setLevelCamera(false)} onPhoto={file => { pick(file); setLevelCamera(false); }} />}
+    <label style={fieldStyle}>Notes<textarea style={inputStyle} value={note} maxLength={1000} onChange={e=>setNote(e.target.value)} disabled={busy}/></label>
+    <DictateNote disabled={busy} onText={text => setNote(current => [current.trim(), text].filter(Boolean).join("\n").slice(0, 1000))} />
+    <details className="site-photo-details">
+      <summary>Site details (optional)</summary>
+      <label style={fieldStyle}>Site / project<input aria-label="Site / project" style={inputStyle} value={site} maxLength={120} onChange={e=>setSite(e.target.value)} disabled={busy}/></label>
+      <label style={fieldStyle}>Object / location<input aria-label="Object / location" style={inputStyle} value={object} maxLength={120} placeholder="e.g. Door D-017" onChange={e=>setObject(e.target.value)} disabled={busy}/></label>
+      <label style={fieldStyle}>Photo type<select style={inputStyle} value={category} disabled={busy} onChange={e=>setCategory(e.target.value as NonNullable<Evidence["category"]>)}><option value="progress">Progress</option><option value="before">Before</option><option value="after">After</option><option value="defect">Defect / snag</option><option value="delivery">Delivery</option></select></label>
+      {photo && <div style={{marginTop:10}}><button type="button" disabled={busy || locating} onClick={locate}>{locating?"Getting location…":"Attach current GPS"}</button>{location && <p>Location at tagging: {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)} (±{Math.round(location.accuracy)} m) <button type="button" disabled={busy} onClick={()=>setLocation(undefined)}>Remove GPS</button></p>}</div>}
+    </details>
+    <button type="button" className="camera-save" disabled={!ready || !photo || busy || locating} onClick={save}>{busy ? "Working…" : "Save site photo"}</button>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
     {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
@@ -281,7 +289,7 @@ export default function SiteEvidence() {
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
     <label style={fieldStyle}>Filter by photo type<select style={inputStyle} value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All photo types</option>{["progress","before","after","defect","delivery"].map(value=><option key={value}>{value}</option>)}</select></label>
     <label style={fieldStyle}>Find object / location<input style={inputStyle} value={objectFilter} onChange={e=>setObjectFilter(e.target.value)}/></label>
-    <details style={{marginTop:12,border:"1px solid var(--line)",padding:8}}>
+    <details className="site-photo-comparison" style={{marginTop:12,border:"1px solid var(--line)",padding:8}}>
       <summary>Compare before / after</summary>
       <p>Choose a before photo with an object reference, then a later after photo for exactly the same site and object. This is a manual comparison, not verification of completed work.</p>
       <label style={fieldStyle}>Before photo<select style={inputStyle} value={beforeId} onChange={e=>{setBeforeId(e.target.value);setAfterId("");}}><option value="">Choose before photo</option>{records.filter(row=>row.category==="before"&&row.object.trim()).map(row=><option key={row.id} value={row.id}>{row.site} / {row.object} / {new Date(row.recordedAt).toLocaleString()}</option>)}</select></label>
