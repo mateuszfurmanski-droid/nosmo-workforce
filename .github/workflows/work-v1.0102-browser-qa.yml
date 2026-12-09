@@ -9,6 +9,7 @@ on:
       - worker-safety-checklists-p1
       - worker-safety-certificates-p1
       - worker-site-diary-p1
+      - work/d01-photo-camera-qa
     paths:
       - apps/work/**
       - .github/scripts/worker-browser-qa.py

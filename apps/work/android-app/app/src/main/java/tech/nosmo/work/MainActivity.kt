@@ -37,6 +37,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -44,6 +45,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import org.json.JSONObject
 import tech.nosmo.android.BundledWebApp
 
 class MainActivity : ComponentActivity() {
@@ -53,6 +55,22 @@ class MainActivity : ComponentActivity() {
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
+    private var pendingReviewDocument: Pair<String, JavaScriptReplyProxy>? = null
+
+    private val createReviewDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val (payload, reply) = pendingReviewDocument ?: return@registerForActivityResult
+        pendingReviewDocument = null
+        val result = when {
+            uri == null -> "cancelled"
+            uri.scheme != "content" -> "failed"
+            else -> runCatching {
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: error("Document is unavailable")
+                stream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                "saved"
+            }.getOrDefault("failed")
+        }
+        reply.postMessage(result)
+    }
 
     private var pendingLocation: Pair<String, GeolocationPermissions.Callback>? = null
     private val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -73,7 +91,8 @@ class MainActivity : ComponentActivity() {
         pendingFiles = null
         pendingCameraFile = null
         pendingCameraUri = null
-        val valid = success && callback != null && uri != null && file != null && file.isFile && file.length() > 0L
+        val valid = success && callback != null && uri != null && file != null && file.isFile && file.length() > 0L &&
+            bundledApp.owns(webView.url?.let(Uri::parse))
         if (!valid) file?.delete()
         callback?.onReceiveValue(if (valid) arrayOf(uri) else null)
     }
@@ -123,6 +142,24 @@ class MainActivity : ComponentActivity() {
                         shareQueue.acknowledge(id)
                         awaitingAckId = null
                         postDelayed({ flushPendingShares() }, 400)
+                    }
+                }
+                WebViewCompat.addWebMessageListener(this, "NosmoReviewDocument", setOf(bundledApp.origin)) { view, message, sourceOrigin, isMainFrame, reply ->
+                    val payload = message.data
+                    if (isMainFrame && bundledApp.owns(sourceOrigin) && bundledApp.owns(view.url?.let(Uri::parse)) &&
+                        payload != null && payload.length <= 1_500_000 && pendingReviewDocument == null &&
+                        payload.toByteArray(Charsets.UTF_8).size <= 1_500_000 &&
+                        runCatching { JSONObject(payload).getString("schema") == "nosmo.door-defect-review.v1" }.getOrDefault(false)
+                    ) {
+                        pendingReviewDocument = payload to reply
+                        try {
+                            createReviewDocument.launch("nosmo-door-d-01-review.json")
+                        } catch (_: Exception) {
+                            pendingReviewDocument = null
+                            reply.postMessage("failed")
+                        }
+                    } else {
+                        reply.postMessage("failed")
                     }
                 }
             }

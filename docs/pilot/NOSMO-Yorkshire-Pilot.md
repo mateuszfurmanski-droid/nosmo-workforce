@@ -17,7 +17,7 @@ Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiaj
 
 Na czystej instalacji Worker zaczyna od pustego profilu i pustej listy zapisanych ofert. Wprowadź fikcyjne dane z poniższego scenariusza. Na potrzeby demonstracji użyj osobnego profilu Android lub emulatora, bo aktualizacja zachowuje dane zapisane lokalnie.
 
-Krok **Install and open both APKs offline on Android API 36** weryfikuje instalację i widoczne ekrany startowe obu APK z jednego buildu na czystym emulatorze w trybie samolotowym. Do potwierdzenia logowania i obsługi aparatu, galerii i zmiany rozłożenia nadal potrzebne są próby na stagingu i fizycznym Foldzie.
+Krok **Verify offline launch and Worker camera on Android API 36** sprawdza instalację, ekrany startowe oraz anulowanie, zrobienie i zapis zdjęcia Work Camera w trybie samolotowym. Test fizycznego Folda obejmuje aparat, import z galerii, ponowne otwarcie zdjęcia i zmianę rozłożenia telefonu.
 
 1. W GitHub Actions otwórz zieloną kompilację dla testowanego SHA. Pobierz oddzielne archiwa `nosmo-work-debug-apk-<SHA>` i `nosmo-agency-debug-apk-<SHA>` i wypakuj APK.
 2. Zainstaluj oba APK w środowisku testowym. W ustawieniach systemowych sprawdź etykiety, ikony i wersje oraz uruchom każdą aplikację w trybie samolotowym.
@@ -61,7 +61,7 @@ Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczest
 1. Rekruter z fikcyjnej firmy **Yorkshire Joinery Test Ltd** tworzy zapotrzebowanie na dwóch stolarzy w Leeds i zaprasza testowego pracownika. Druga fikcyjna firma **Aire Valley Fitout Test Ltd** ma osobne konto i osobny wakat w Bradford.
 2. Pracownik otwiera zaproszenie, sprawdza zakres profilu i daje zgodę. Dodaje fikcyjne CV i kwalifikację z terminem ważności. Wybiera **Ready on date**. Rekruter sprawdza aktualny status i dopasowanie. Druga firma nie widzi profilu bez osobnej zgody.
 3. Pracownik aplikuje, rekruter przesuwa aplikację przez etapy i zapisuje kontakt testowy. Pracownik cofa zgodę dla jednej firmy. Sprawdź dostęp z obu kont oraz ważność nowego zaproszenia.
-4. Na przykładowej budowie **Demo Site 01** pracownik fotografuje drzwi **D-01**, dodaje adnotację, szkic inspekcji i wpis Site Diary. Przełącz tryb samolotowy, zamknij i otwórz aplikację, a potem wyeksportuj szkic. Materiał pokazuj jako **draft / unverified**. Otwórz import w Nexus MVP na fikcyjnych danych, gdy wersja importera zostanie zweryfikowana.
+4. W **Work Camera** pracownik fotografuje drzwi **D-01** na budowie **Demo Site 01**, wybiera **Defect / snag** i zapisuje zdjęcie. Po ponownym otwarciu aplikacji w trybie samolotowym wybiera **Export D-01 snag to Nexus** i zapisuje plik JSON. W **Nexus → Integrations → Worker field records** otwiera kartę **Door D-01** i importuje plik. Przypisanie, zgłoszenie wykonania i decyzja kierownika demonstracyjnego zapisują się ze zdjęciem w przeglądarce. Do tej próby używamy wyłącznie zdjęcia testowego.
 
 ### Formularz błędu
 

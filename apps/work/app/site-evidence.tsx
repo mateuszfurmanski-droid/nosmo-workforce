@@ -14,6 +14,12 @@ type Evidence = {
 };
 const DB = "nosmo-site-evidence-v1";
 const STORE = "photos";
+const REVIEW_FILENAME = "nosmo-door-d-01-review.json";
+
+type ReviewDocumentBridge = {
+  onmessage: ((event: MessageEvent<string>) => void) | null;
+  postMessage: (payload: string) => void;
+};
 
 async function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -31,7 +37,9 @@ async function transact<T>(mode: IDBTransactionMode, action: (store: IDBObjectSt
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
+      const tx = mode === "readwrite"
+        ? db.transaction(STORE, "readwrite", { durability: "strict" })
+        : db.transaction(STORE, "readonly");
       const req = action(tx.objectStore(STORE));
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = () => reject(tx.error ?? new Error("Storage transaction aborted"));
@@ -99,6 +107,8 @@ export default function SiteEvidence() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const pending = useRef(false);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const galleryInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
     listEvidence().then(rows => {
@@ -203,23 +213,70 @@ export default function SiteEvidence() {
     }catch{setError("Report could not be generated. Try exporting fewer records.");}
     finally{pending.current=false;setBusy(false);}
   }
+  async function exportDoorReview(row: Evidence) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const photo = await reportPhoto(row.photo);
+      const payload = JSON.stringify({
+        schema: "nosmo.door-defect-review.v1",
+        id: row.id,
+        site: row.site,
+        object: row.object,
+        note: row.note,
+        recordedAt: row.recordedAt,
+        photo,
+      });
+      if (new Blob([payload]).size > 1_500_000) throw new Error("Review export is too large");
+      const bridge = (window as Window & { NosmoReviewDocument?: ReviewDocumentBridge }).NosmoReviewDocument;
+      if (bridge) {
+        const result = await new Promise<string>((resolve, reject) => {
+          bridge.onmessage = event => {
+            bridge.onmessage = null;
+            resolve(event.data);
+          };
+          try {
+            bridge.postMessage(payload);
+          } catch (error) {
+            bridge.onmessage = null;
+            reject(error);
+          }
+        });
+        if (result === "cancelled") return;
+        if (result !== "saved") throw new Error("Android could not save the review file");
+      } else {
+        download({ ...row, photo: new Blob([payload], { type: "application/json" }), originalName: REVIEW_FILENAME });
+      }
+      setMessage("D-01 review file ready to import in Nexus. The original stays in this gallery.");
+    } catch {
+      setError("D-01 review file could not be prepared. Check that the photo opens and try again.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
   const fieldStyle = {display:"grid",gap:4,marginTop:10};
   const inputStyle = {width:"100%",minHeight:40,padding:8,border:"1px solid var(--line)",borderRadius:6,background:"var(--card)",color:"var(--ink)",boxSizing:"border-box" as const};
   return <div aria-label="Site photo evidence">
     <p>Keep work photos by site and object. Local storage only; no cloud sync. Export important evidence before clearing app data.</p>
-    <label style={fieldStyle}>Site / project (required)<input style={inputStyle} value={site} maxLength={120} onChange={e=>setSite(e.target.value)} disabled={busy}/></label>
+    <label style={fieldStyle}>Site / project (required)<input aria-label="Site / project" style={inputStyle} value={site} maxLength={120} onChange={e=>setSite(e.target.value)} disabled={busy}/></label>
     <label style={fieldStyle}>Object / location (optional)<input style={inputStyle} value={object} maxLength={120} placeholder="e.g. Door D-017" onChange={e=>setObject(e.target.value)} disabled={busy}/></label>
     <label style={fieldStyle}>Photo type<select style={inputStyle} value={category} disabled={busy} onChange={e=>setCategory(e.target.value as NonNullable<Evidence["category"]>)}><option value="progress">Progress</option><option value="before">Before</option><option value="after">After</option><option value="defect">Defect / snag</option><option value="delivery">Delivery</option></select></label>
     <label style={fieldStyle}>Notes<textarea style={inputStyle} value={note} maxLength={1000} onChange={e=>setNote(e.target.value)} disabled={busy}/></label>
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:12}}>
-      <label className="camera-capture">Take photo<input type="file" accept="image/*" capture="environment" disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/></label>
-      <label className="camera-capture">Import photo<input type="file" accept="image/*" disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/></label>
+      <button className="camera-capture" type="button" disabled={busy} onClick={() => cameraInput.current?.click()}>Take photo</button>
+      <input ref={cameraInput} type="file" accept="image/*" capture="environment" style={{display:"none"}} disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/>
+      <button className="camera-capture" type="button" disabled={busy} onClick={() => galleryInput.current?.click()}>Import photo</button>
+      <input ref={galleryInput} type="file" accept="image/*" style={{display:"none"}} disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/>
     </div>
-    {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
     {photo && <div style={{marginTop:10}}><button type="button" disabled={busy || locating} onClick={locate}>{locating?"Getting location…":"Attach current GPS (optional)"}</button>{location && <p>Location at tagging: {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)} (±{Math.round(location.accuracy)} m) <button type="button" disabled={busy} onClick={()=>setLocation(undefined)}>Remove GPS</button></p>}</div>}
     <button type="button" className="camera-save" disabled={!ready || !photo || !site.trim() || busy || locating} onClick={save}>{busy ? "Working…" : "Save site photo"}</button>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
+    {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
     <h3>Site gallery ({records.length})</h3>
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
     <label style={fieldStyle}>Filter by photo type<select style={inputStyle} value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All photo types</option>{["progress","before","after","defect","delivery"].map(value=><option key={value}>{value}</option>)}</select></label>
@@ -245,6 +302,8 @@ export default function SiteEvidence() {
       <p>Recorded: {new Date(row.recordedAt).toLocaleString()} · {row.category ?? "progress"}</p>{row.location && <p>GPS at tagging: {row.location.latitude.toFixed(5)}, {row.location.longitude.toFixed(5)} (±{Math.round(row.location.accuracy)} m)</p>}{row.note && <p>{row.note}</p>}
       <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
         <button type="button" onClick={()=>download(row)}>Download original</button>
+        {row.site === "Demo Site 01" && row.object === "D-01" && row.category === "defect" &&
+          <button type="button" disabled={busy} onClick={() => void exportDoorReview(row)}>Export D-01 snag to Nexus</button>}
         <button type="button" disabled={busy||marking===row.id} onClick={()=>{if(!row.annotatedPhoto||window.confirm("Replace existing annotated copy? The original remains unchanged.")){setViewing(null);setMarking(row.id);}}}>Annotate photo</button>
         {row.annotatedPhoto&&<button type="button" onClick={()=>download({...row,photo:row.annotatedPhoto!,originalName:"annotated-"+row.id+".png"})}>Download annotated copy</button>}
         <button type="button" disabled={busy} onClick={()=>remove(row.id)}>Delete</button>
