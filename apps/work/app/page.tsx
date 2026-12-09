@@ -3900,7 +3900,7 @@ function acknowledgeNativeShare(id: string) {
       )}
       {workCameraModal && (
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
-          <section className="work-camera-modal" onMouseDown={(e) => e.stopPropagation()}>
+          <section className="work-camera-modal" role="dialog" aria-modal="true" aria-label={ui.workCamera} onMouseDown={(e) => e.stopPropagation()}>
             <header><div><small>NOSMO WORK CAMERA</small><h2>Work photos only</h2></div><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
             <p>Take photos of site progress, defects, documents, materials or tools. Nothing is uploaded to NOSMO.</p>
             {driveSetupState === "ask" && <div className="drive-setup-question"><img src="/app-icons/drive.svg" alt="Google Drive"/><div><b>Configure Google Drive?</b><p>You can keep a separate cloud copy of your NOSMO work photos.</p></div><div className="drive-setup-actions"><button onClick={configureGoogleDrive}>Yes, configure now</button><button onClick={remindDriveLater}>Remind me later</button></div></div>}

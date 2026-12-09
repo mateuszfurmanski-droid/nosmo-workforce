@@ -63,6 +63,13 @@ def tap_worker(serial, label, package="tech.nosmo.work"):
     )
 
 
+def tap_site_field(serial, package):
+    # Editable nodes can expose their current value in place of the accessible name.
+    return tap_matching(serial, lambda node: node.get("package") == package and (
+        has_label(node, "Site / project") or node.get("class") == "android.widget.EditText"
+    ))
+
+
 def verify_work_camera(serial):
     package = "tech.nosmo.work"
     camera_component = adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief",
@@ -83,7 +90,8 @@ def verify_work_camera(serial):
 
     tap_worker(serial, "Apps")
     tap_worker(serial, "Work Camera")
-    tap_worker(serial, "Site / project")
+    wait_for(lambda: webview_has_text(serial, package, "Work photos only"), "Work Camera dialog", timeout=20)
+    wait_for(lambda: tap_site_field(serial, package), "site input in Work Camera", timeout=20)
     adb(serial, "shell", "input", "text", "Android%sCamera%sQA")
     adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
     open_camera()
@@ -149,7 +157,18 @@ def main():
         raise SystemExit("Could not put the emulator in airplane mode")
 
     verify_app(serial, args.worker, "tech.nosmo.work", ".MainActivity", "NOSMO Worker")
-    verify_work_camera(serial)
+    try:
+        verify_work_camera(serial)
+    except (SystemExit, subprocess.SubprocessError):
+        # Only this disposable emulator with synthetic data is used by this test.
+        try:
+            for node in read_screen(serial).iter("node"):
+                values = tuple(node.get(attr, "") for attr in ("class", "resource-id", "text", "content-desc"))
+                if any(values[1:]) or values[0] == "android.widget.EditText":
+                    print("Android UI:", *values, flush=True)
+        except (subprocess.SubprocessError, ElementTree.ParseError):
+            pass
+        raise
     verify_app(serial, args.agency, "tech.nosmo.agency", ".AgencyActivity", "Agency Desk")
 
 
