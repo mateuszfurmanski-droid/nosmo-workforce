@@ -55,14 +55,5 @@
 .camera-message { display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 9px; border-radius: 10px; background: #e9f8f0; color: #18734e; font-size: 9px; font-weight: 800; }
 .camera-message svg, .camera-privacy svg { width: 15px; flex: none; }
 .camera-privacy { display: flex; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 8px; line-height: 1.4; }
-.drive-setup-question { display: grid; grid-template-columns: 40px 1fr; gap: 10px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--card) 88%, #eaf1ff); }
-.drive-setup-question > img { width: 36px; height: 36px; object-fit: contain; }
-.drive-setup-question b { font-size: 10px; }
-.drive-setup-question p { margin: 4px 0 0; color: var(--muted); font-size: 8px; line-height: 1.4; }
-.drive-setup-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.drive-setup-actions button { min-height: 35px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font-size: 8px; font-weight: 900; }
-.drive-setup-actions button:first-child { border-color: #2868df; background: #2868df; color: #fff; }
-.drive-setup-status { display: flex; align-items: center; gap: 9px; margin: 10px 0; padding: 10px; border-radius: 12px; background: #edf5ff; color: #315273; font-size: 8px; line-height: 1.4; }
-.drive-setup-status img { width: 28px; height: 28px; object-fit: contain; }
 .external-apps button > i.configure-google { background: transparent !important; }
 .external-apps button > i.configure-google img { width: 48px; height: 48px; object-fit: contain; }

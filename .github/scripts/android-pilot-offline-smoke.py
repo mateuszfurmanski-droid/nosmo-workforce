@@ -92,7 +92,7 @@ def verify_work_camera(serial, package):
 
     tap_worker(serial, "Apps", package)
     tap_worker(serial, "Work Camera", package)
-    wait_for(lambda: webview_has_text(serial, package, "Work photos only"), "Work Camera dialog", timeout=20)
+    wait_for(lambda: webview_has_text(serial, package, "Take photo"), "Work Camera dialog", timeout=20)
     open_camera()
     adb(serial, "shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda: webview_has_text(serial, package, "Take photo"), "Worker after camera cancellation", timeout=20)
@@ -112,8 +112,7 @@ def verify_work_camera(serial, package):
     wait_for(lambda: webview_has_text(serial, package, "Saved on this device."), "local photo save", timeout=20)
     adb(serial, "shell", "am", "force-stop", package)
     adb(serial, "shell", "am", "start", "-W", "-n", f"{package}/tech.nosmo.work.MainActivity", timeout=45)
-    tap_worker(serial, "Apps", package)
-    tap_worker(serial, "Work Camera", package)
+    tap_worker(serial, "Open Work Camera", package)
     wait_for(lambda: webview_has_text(serial, package, "Site gallery (1)"), "saved photo after relaunch", timeout=25)
     print("Worker: native camera cancellation, capture and offline persistence passed", flush=True)
 

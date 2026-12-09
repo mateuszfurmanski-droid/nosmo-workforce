@@ -995,7 +995,6 @@ const UI_TEXT = {
     workCamera: "Work Camera",
     privateVault: "Private Vault",
     addApp: "Add App",
-    googleAccount: "Google Account",
   },
   pl: {
     askPrompt: "Czego szukasz?",
@@ -1042,7 +1041,6 @@ const UI_TEXT = {
     workCamera: "Aparat pracy",
     privateVault: "Prywatny sejf",
     addApp: "Dodaj aplikację",
-    googleAccount: "Konto Google",
   },
 } as const;
 function isThemePreset(value: string | null): value is ThemePreset {
@@ -1246,7 +1244,6 @@ export default function Home() {
     [workCameraModal, setWorkCameraModal] = useState(false),
     [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [siteDiaryModal, setSiteDiaryModal] = useState(false),
-    [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
     [profileModal, setProfileModal] = useState(false),
     [selected, setSelected] = useState<Job | null>(null),
     [profile, setProfile] = useState<Profile>(defaultProfile),
@@ -1365,11 +1362,9 @@ export default function Home() {
     const savedBase = themeBaseForPreset(savedPreset);
     document.documentElement.dataset.theme = savedBase;
     document.documentElement.dataset.skin = savedPreset;
-    const savedDriveSetup = localStorage.getItem("nosmo-drive-setup");
     queueMicrotask(() => {
       setTheme(savedBase);
       setThemePreset(savedPreset);
-      if (savedDriveSetup === "later" || savedDriveSetup === "started") setDriveSetupState(savedDriveSetup);
     });
   }, []);
   useEffect(() => {
@@ -1494,15 +1489,6 @@ export default function Home() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.skin = themePreset;
   }, [theme, themePreset]);
-  function configureGoogleDrive() {
-    localStorage.setItem("nosmo-drive-setup", "started");
-    setDriveSetupState("started");
-    openExternal("https://drive.google.com/drive/my-drive");
-  }
-  function remindDriveLater() {
-    localStorage.setItem("nosmo-drive-setup", "later");
-    setDriveSetupState("later");
-  }
   function openIntegrations() {
     setActive("Integrations");
   }
@@ -3536,7 +3522,7 @@ function acknowledgeNativeShare(id: string) {
 
               <section className="nexus-command-manage" aria-label="App and import settings">
                 <button type="button" onClick={openIntegrations}><i><Plus/></i><span><b>{ui.manageApps}</b><small>{ui.manageAppsHelp}</small></span><ChevronRight/></button>
-                {(driveSetupState === "later" || driveSetupState === "started") && <button type="button" onClick={configureGoogleDrive}><i><CircleUserRound/></i><span><b>{ui.googleAccount}</b><small>{driveSetupState === "started" ? "Connected" : "Setup incomplete"}</small></span><ChevronRight/></button>}
+                <button type="button" onClick={() => openExternal("https://drive.google.com/drive/my-drive")}><i><img src="/app-icons/drive.svg" alt="" width="18" height="18"/></i><span><b>Google Drive</b></span><ChevronRight/></button>
               </section>
 
               <footer className="nexus-command-privacy"><ShieldCheck/><span>{ui.privateLauncher}</span></footer>
@@ -3989,12 +3975,9 @@ function acknowledgeNativeShare(id: string) {
       {workCameraModal && (
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
           <section className="work-camera-modal" role="dialog" aria-modal="true" aria-label={ui.workCamera} onMouseDown={(e) => e.stopPropagation()}>
-            <header><div><small>NOSMO WORK CAMERA</small><h2>Work photos only</h2></div><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
-            <p>Take photos of site progress, defects, documents, materials or tools. Nothing is uploaded to NOSMO.</p>
-            {driveSetupState === "ask" && <div className="drive-setup-question"><img src="/app-icons/drive.svg" alt="Google Drive"/><div><b>Configure Google Drive?</b><p>You can keep a separate cloud copy of your NOSMO work photos.</p></div><div className="drive-setup-actions"><button onClick={configureGoogleDrive}>Yes, configure now</button><button onClick={remindDriveLater}>Remind me later</button></div></div>}
-            {driveSetupState === "started" && <div className="drive-setup-status"><img src="/app-icons/drive.svg" alt=""/><span>Google Drive setup was opened. Photos stay local until a real connection is confirmed.</span></div>}
+            <header><h2>{ui.workCamera}</h2><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
             <SiteEvidence/>
-            <small className="camera-privacy"><ShieldCheck/>Photos are stored locally in this browser. Download important originals before clearing app data; no automatic sharing.</small>
+            <small className="camera-privacy"><ShieldCheck/>Photos stay on this device. Export a copy before clearing app data.</small>
           </section>
         </div>
       )}

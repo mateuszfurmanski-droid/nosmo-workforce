@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.allowContentAccess = true
             settings.setGeolocationEnabled(true)
