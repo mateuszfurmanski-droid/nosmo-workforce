@@ -56,9 +56,19 @@ def tap_matching(serial, matches):
     return False
 
 
-def tap_worker(serial, label, package="tech.nosmo.work"):
+def tap_worker(serial, label, package="tech.nosmo.work", scroll=False):
+    def try_tap():
+        if tap_matching(serial, lambda node: node.get("package") == package and has_label(node, label)):
+            return True
+        if scroll:
+            resolution = re.findall(r"(\d+)x(\d+)", adb(serial, "shell", "wm", "size"))[-1]
+            width, height = map(int, resolution)
+            x = str(width // 2)
+            adb(serial, "shell", "input", "swipe", x, str(height * 2 // 3), x, str(height // 3), "350")
+        return False
+
     wait_for(
-        lambda: tap_matching(serial, lambda node: node.get("package") == package and has_label(node, label)),
+        try_tap,
         f"Worker control {label!r}", timeout=20,
     )
 
@@ -109,7 +119,7 @@ def verify_work_camera(serial):
              or webview_has_text(serial, package, "Discard selection"),
              "photo confirmation or Worker preview", timeout=25)
     wait_for(lambda: webview_has_text(serial, package, "Discard selection"), "captured image preview", timeout=20)
-    tap_worker(serial, "Save site photo")
+    tap_worker(serial, "Save site photo", scroll=True)
     wait_for(lambda: webview_has_text(serial, package, "Saved on this device."), "local photo save", timeout=20)
     adb(serial, "shell", "am", "force-stop", package)
     adb(serial, "shell", "am", "start", "-W", "-n", f"{package}/.MainActivity", timeout=45)
@@ -165,7 +175,7 @@ def main():
             for node in read_screen(serial).iter("node"):
                 values = tuple(node.get(attr, "") for attr in ("class", "resource-id", "text", "content-desc"))
                 if any(values[1:]) or values[0] == "android.widget.EditText":
-                    print("Android UI:", *values, flush=True)
+                    print("Android UI:", *values, node.get("enabled"), node.get("bounds"), flush=True)
         except (subprocess.SubprocessError, ElementTree.ParseError):
             pass
         raise

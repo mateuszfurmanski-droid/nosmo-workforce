@@ -37,7 +37,9 @@ async function transact<T>(mode: IDBTransactionMode, action: (store: IDBObjectSt
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
+      const tx = mode === "readwrite"
+        ? db.transaction(STORE, "readwrite", { durability: "strict" })
+        : db.transaction(STORE, "readonly");
       const req = action(tx.objectStore(STORE));
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = () => reject(tx.error ?? new Error("Storage transaction aborted"));
@@ -270,11 +272,11 @@ export default function SiteEvidence() {
       <button className="camera-capture" type="button" disabled={busy} onClick={() => galleryInput.current?.click()}>Import photo</button>
       <input ref={galleryInput} type="file" accept="image/*" style={{display:"none"}} disabled={busy} onChange={e=>{pick(e.currentTarget.files?.[0]);e.currentTarget.value="";}}/>
     </div>
-    {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
     {photo && <div style={{marginTop:10}}><button type="button" disabled={busy || locating} onClick={locate}>{locating?"Getting location…":"Attach current GPS (optional)"}</button>{location && <p>Location at tagging: {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)} (±{Math.round(location.accuracy)} m) <button type="button" disabled={busy} onClick={()=>setLocation(undefined)}>Remove GPS</button></p>}</div>}
     <button type="button" className="camera-save" disabled={!ready || !photo || !site.trim() || busy || locating} onClick={save}>{busy ? "Working…" : "Save site photo"}</button>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
+    {photo && <div style={{marginTop:10}}><Photo blob={photo} alt="Unsaved work photo"/><button type="button" disabled={busy} onClick={()=>{locationRequest.current+=1;setLocating(false);setLocation(undefined);setPhoto(null);}}>Discard selection</button></div>}
     <h3>Site gallery ({records.length})</h3>
     <label style={fieldStyle}>Filter by site<select style={inputStyle} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All sites</option>{Array.from(new Set(records.map(row=>row.site))).sort().map(name=><option key={name}>{name}</option>)}</select></label>
     <label style={fieldStyle}>Filter by photo type<select style={inputStyle} value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All photo types</option>{["progress","before","after","defect","delivery"].map(value=><option key={value}>{value}</option>)}</select></label>
