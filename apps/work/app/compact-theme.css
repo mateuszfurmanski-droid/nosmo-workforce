@@ -890,6 +890,12 @@
   --led-color: #ff5b67;
 }
 
+.home-availability.unset > i,
+.availability-led.unset {
+  background: var(--muted);
+  box-shadow: none;
+}
+
 .work-desktop-grid {
   gap: 12px 6px;
   margin-bottom: 18px;

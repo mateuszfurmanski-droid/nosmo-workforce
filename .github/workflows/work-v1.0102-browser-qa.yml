@@ -10,6 +10,7 @@ on:
       - worker-safety-certificates-p1
       - worker-site-diary-p1
       - work/d01-photo-camera-qa
+      - work/worker-agency-readiness
     paths:
       - apps/work/**
       - .github/scripts/worker-browser-qa.py

@@ -59,7 +59,7 @@ Zacznij od dwóch niezależnych agencji budowlanych i maksymalnie jednego uczest
 ### Scenariusz demonstracji
 
 1. Rekruter z fikcyjnej firmy **Yorkshire Joinery Test Ltd** tworzy zapotrzebowanie na dwóch stolarzy w Leeds i zaprasza testowego pracownika. Druga fikcyjna firma **Aire Valley Fitout Test Ltd** ma osobne konto i osobny wakat w Bradford.
-2. Pracownik otwiera zaproszenie, sprawdza zakres profilu i daje zgodę. Dodaje fikcyjne CV i kwalifikację z terminem ważności. Wybiera **Ready on date**. Rekruter sprawdza aktualny status i dopasowanie. Druga firma nie widzi profilu bez osobnej zgody.
+2. Pracownik otwiera zaproszenie, wpisuje imię i nazwisko, fach i obszar pracy, a następnie wybiera **Ready on date**. Sprawdza podgląd danych i dopiero wtedy łączy konto z agencją. Rekruter sprawdza fach, obszar i datę dostępności. Zmiana samej dostępności zachowuje dane profilu. Druga firma otrzymuje dostęp po osobnej zgodzie.
 3. Pracownik aplikuje, rekruter przesuwa aplikację przez etapy i zapisuje kontakt testowy. Pracownik cofa zgodę dla jednej firmy. Sprawdź dostęp z obu kont oraz ważność nowego zaproszenia.
 4. W **Work Camera** pracownik fotografuje drzwi **D-01** na budowie **Demo Site 01**, wybiera **Defect / snag** i zapisuje zdjęcie. Po ponownym otwarciu aplikacji w trybie samolotowym wybiera **Export D-01 snag to Nexus** i zapisuje plik JSON. W **Nexus → Integrations → Worker field records** otwiera kartę **Door D-01** i importuje plik. Przypisanie, zgłoszenie wykonania i decyzja kierownika demonstracyjnego zapisują się ze zdjęciem w przeglądarce. Do tej próby używamy wyłącznie zdjęcia testowego.
 
@@ -123,3 +123,5 @@ Wszystkie trzy wpisy były aktywne przy sprawdzeniu. Zakres pilotażu zakłada m
 | Agency Professional | £89 miesięcznie za rekrutera |
 | Worker Free | £0 |
 | Worker Pro | £14.99 miesięcznie |
+
+W pilotażu porównaj czas od zgłoszenia zapotrzebowania do potwierdzenia obsady z typowym procesem agencji. Zapisz liczbę zmian faktycznie obsadzonych i decyzję rekrutera o dalszym korzystaniu po zakończeniu 30 dni. £29.99 to cena do sprawdzenia z pierwszymi partnerami.

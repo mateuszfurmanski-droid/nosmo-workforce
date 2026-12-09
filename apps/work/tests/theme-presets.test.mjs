@@ -28,7 +28,8 @@ test("themes also control Ask Nexus and the five-item dock", () => {
 });
 
 test("availability uses semantic green, amber and red LEDs while its controls follow the theme", () => {
-  assert.match(pageSource, /availability-led \$\{availability\}/);
+  assert.match(pageSource, /availability-led \$\{availability \?\? "unset"\}/);
+  assert.match(themeStyles, /\.availability-led\.unset\s*\{[^}]*background:\s*var\(--muted\)/s);
   assert.match(themeStyles, /\.availability-led\s*\{[^}]*--led-color:\s*#39d98a[^}]*box-shadow:/s);
   assert.match(themeStyles, /\.availability-led\.yellow\s*\{[^}]*--led-color:\s*#ffc83d/s);
   assert.match(themeStyles, /\.availability-led\.red\s*\{[^}]*--led-color:\s*#ff5b67/s);

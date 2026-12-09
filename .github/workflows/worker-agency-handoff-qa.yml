@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - pilot/worker-consent-revoke
+      - work/worker-agency-readiness
     paths:
       - apps/work/**
       - apps/agency/runtime/**
