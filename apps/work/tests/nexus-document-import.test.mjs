@@ -17,7 +17,7 @@ test("Documents exposes one universal Nexus intake with review before save", () 
 test("document photos have a direct local camera entry and new profiles contain no sample credentials", () => {
   assert.match(page, /Scan document/);
   assert.match(page, /ref=\{documentCameraInput\}[^>]*capture="environment"/);
-  assert.match(page, /await saveLocalFile\(smartDocumentStorageKey\(record\), file\)/);
+  assert.match(page, /await storeScannedDocument\(record, file\)/);
   assert.match(page, /status: "unknown"/);
   assert.doesNotMatch(page, /CSCS Skilled Worker|Card · valid until 18 Mar 2027|Private record · verification only/);
 });

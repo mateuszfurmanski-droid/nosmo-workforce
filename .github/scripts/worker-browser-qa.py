@@ -231,17 +231,47 @@ try:
     driver.execute_script("arguments[0].hidden=false", camera)
     camera.send_keys(str(fixture.resolve()))
     document_form = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, "form.document-photo-modal"))
-    document_form.find_element(By.CSS_SELECTOR, "input[type=text], input:not([type])").send_keys("QA CSCS photo")
-    Select(document_form.find_element(By.TAG_NAME, "select")).select_by_value("cscs_card")
+    document_name = document_form.find_element(By.CSS_SELECTOR, "input[required]")
+    wait.until(lambda browser: browser.execute_script(
+        'return document.querySelector(".document-scan-preview img")?.naturalWidth > 0'
+    ))
     save_document = document_form.find_element(By.CSS_SELECTOR, 'button[type="submit"]')
+    assert not save_document.is_enabled()
+    disabled_color = save_document.value_of_css_property("background-color")
+    document_name.send_keys(" QA ")
+    assert not save_document.is_enabled()
+    document_name.clear()
+    document_name.send_keys("QAS")
     wait.until(lambda browser: save_document.is_enabled())
-    driver.execute_script("arguments[0].click()", save_document)
+    assert save_document.value_of_css_property("background-color") == "rgba(40, 104, 223, 1)"
+    assert save_document.value_of_css_property("background-color") != disabled_color
+    assert save_document.text == "Save" and save_document.rect["width"] >= 84
+    document_name.clear()
+    document_name.send_keys("QA CSCS photo")
+    Select(document_form.find_element(By.TAG_NAME, "select")).select_by_value("cscs_card")
+    driver.execute_script("""
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function(value, key) {
+        if (typeof key === 'string' && key.startsWith('nosmo-document-scan:')) {
+          IDBObjectStore.prototype.add = add;
+          throw new DOMException('Simulated storage fault', 'QuotaExceededError');
+        }
+        return add.call(this, value, key);
+      };
+    """)
+    save_document.click()
+    wait.until(lambda browser: "Your photo is still here" in document_form.find_element(By.CSS_SELECTOR, '[role="alert"]').text)
+    assert document_name.get_attribute("value") == "QA CSCS photo"
+    assert document_form.find_element(By.CSS_SELECTOR, ".document-scan-preview img").is_displayed()
+    assert not driver.find_elements(By.CSS_SELECTOR, ".smart-document-row")
+    save_document.click()
     wait.until(lambda browser: "Photographed document saved on this device." in browser.find_element(By.TAG_NAME, "body").text)
     driver.refresh()
     settled()
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
     saved_document = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".smart-document-row"))
     assert "QA CSCS photo" in saved_document.text and "SAVED" in saved_document.text, saved_document.text
+    assert len(driver.find_elements(By.CSS_SELECTOR, ".smart-document-row")) == 1
     driver.execute_script("arguments[0].click()", saved_document)
     preview = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
     assert preview.find_element(By.TAG_NAME, "img").get_attribute("alt") == "QA CSCS photo"

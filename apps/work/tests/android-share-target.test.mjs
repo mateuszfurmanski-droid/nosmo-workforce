@@ -22,8 +22,8 @@ test("Android registers one deliberate Share Target without broad private-data p
 });
 
 test("the Android package follows the public NOSMO Work V1 version line", () => {
-  assert.match(build, /versionCode\s*=\s*10218/);
-  assert.match(build, /versionName\s*=\s*"1\.0218"/);
+  assert.match(build, /versionCode\s*=\s*10219/);
+  assert.match(build, /versionName\s*=\s*"1\.0219"/);
   assert.doesNotMatch(build, /versionName\s*=\s*"0\.2\.0"/);
 });
 

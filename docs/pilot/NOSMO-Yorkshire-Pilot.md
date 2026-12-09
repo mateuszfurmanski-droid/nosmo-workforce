@@ -4,7 +4,7 @@
 
 | Aplikacja | Pakiet | Kandydat | Wersja dostępna testerom wewnętrznym Google Play 8 grudnia 2026 |
 | --- | --- | --- | --- |
-| NOSMO Work | `tech.nosmo.work` | 1.0218 (10218), API 36 | 1.0217 (10217) |
+| NOSMO Work | `tech.nosmo.work` | 1.0219 (10219), API 36 | 1.0217 (10217) |
 | NOSMO Agency | `tech.nosmo.agency` | 1.0051 (10051), API 36 | 1.0049 (10049) |
 
 CI porównuje kody z metadanych APK z powyższym stanem Google Play zapisanym w `.github/scripts/check-android-apks.py`. Przed przygotowaniem podpisanych AAB sprawdź najnowsze kody we wszystkich ścieżkach każdego pakietu i zaktualizuj wartości w dokumentacji oraz weryfikatorze.
@@ -15,7 +15,7 @@ Debug APK obu aplikacji zawierają skompilowany interfejs. Domyślnie uruchamiaj
 
 ### Instalacja wewnętrzna
 
-Do próby służy **NOSMO Worker QA Fold** z pakietem `tech.nosmo.work.qa.fold`. Instaluje się obok Workera z Play i poprzedniej paczki QA. W **Scan document** zrób zdjęcie testowe, przytnij je albo obróć i zapisz. Otwórz **Work Camera** z paska, **Easy Work Mode** i **Apps**, a następnie sprawdź zdjęcie z poziomicą oraz dyktowanie do pola **Notes**. Aparat i dyktowanie potrzebują odpowiednio dostępu do kamery i mikrofonu. Na rozłożonym i złożonym ekranie sprawdź ponowne otwarcie zapisu w trybie samolotowym.
+Do próby służy **NOSMO Worker QA Scan** z pakietem `tech.nosmo.work.qa.scan`. Instaluje się obok Workera z Play i poprzedniej paczki QA. W **Scan document** zrób zdjęcie testowe, przytnij je albo obróć i podaj co najmniej trzy znaki nazwy. Przycisk **Save** w kolorze motywu zatwierdza zapis prywatny w **Documents**. Na rozłożonym i złożonym ekranie sprawdź ponowne otwarcie dokumentu w trybie samolotowym. **Work Camera** jest dostępny z paska, **Easy Work Mode** i **Apps**.
 
 Na czystej instalacji Worker zaczyna od pustego profilu i pustej listy zapisanych ofert. Wprowadź fikcyjne dane z poniższego scenariusza. Na potrzeby demonstracji użyj osobnego profilu Android lub emulatora, bo aktualizacja zachowuje dane zapisane lokalnie.
 

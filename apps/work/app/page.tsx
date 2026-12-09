@@ -477,6 +477,7 @@ type WorkerConnectionInvite = {
   expiresAt: string;
 };
 const SMART_DOCUMENTS_KEY = "nosmo-nexus-documents";
+const SCANNED_DOCUMENT_PREFIX = "nosmo-document-scan:";
 const WORK_CONTACTS_KEY = "nosmo-work-contacts";
 const WORK_CONTACT_TAGGING_VERSION = "agency-tags-v2";
 const NATIVE_SHARE_IDS_KEY = "nosmo-native-share-ids";
@@ -1066,35 +1067,44 @@ function openLocalDb() {
     request.onerror = () => reject(request.error);
   });
 }
-async function saveLocalFile(key: string, value: Blob) {
+async function localFileRequest<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await openLocalDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("files", mode, mode === "readwrite" ? { durability: "strict" } : undefined);
+      try {
+        const request = action(tx.objectStore("files"));
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error ?? new Error("Local file transaction aborted"));
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+  } finally {
+    db.close();
+  }
 }
-async function readLocalFile(key: string) {
-  const db = await openLocalDb();
-  const value = await new Promise<File | undefined>((resolve, reject) => {
-    const request = db.transaction("files").objectStore("files").get(key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return value;
+async function saveLocalFile(key: string, value: Blob) {
+  await localFileRequest("readwrite", store => store.put(value, key));
+}
+function readLocalFile(key: string) {
+  return localFileRequest<File | undefined>("readonly", store => store.get(key));
 }
 async function deleteLocalFile(key: string) {
-  const db = await openLocalDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  await localFileRequest("readwrite", store => store.delete(key));
+}
+function readScannedDocuments() {
+  const keys = IDBKeyRange.bound(SCANNED_DOCUMENT_PREFIX, SCANNED_DOCUMENT_PREFIX + "\uffff");
+  return localFileRequest<SmartDocument[]>("readonly", store => store.getAll(keys));
+}
+async function storeScannedDocument(document: SmartDocument, file: File) {
+  const localCopy = new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+  // A visible document entry and its image must commit together.
+  await localFileRequest("readwrite", store => {
+    store.add(localCopy, smartDocumentStorageKey(document));
+    return store.add(document, SCANNED_DOCUMENT_PREFIX + document.id);
   });
-  db.close();
 }
 function jobsCsv(jobs: Job[]) {
   const fields: (keyof Job)[] = [
@@ -1265,7 +1275,8 @@ export default function Home() {
     [cvToast, setCvToast] = useState<string | null>(null),
     [documentCategory, setDocumentCategory] = useState<DocumentCategory>("All"),
     [selectedJobTypes, setSelectedJobTypes] = useState<string[]>([]),
-    [smartDocuments, setSmartDocuments] = useState<SmartDocument[]>([]),
+    [importedDocuments, setImportedDocuments] = useState<SmartDocument[]>([]),
+    [scannedDocuments, setScannedDocuments] = useState<SmartDocument[]>([]),
     [documentPhoto, setDocumentPhoto] = useState<File | null>(null),
     [documentPreview, setDocumentPreview] = useState<{ file: Blob; title: string } | null>(null),
     [documentSearch, setDocumentSearch] = useState<string | null>(null),
@@ -1309,6 +1320,8 @@ export default function Home() {
     [agencyPackDraft, setAgencyPackDraft] = useState(""),
     [agencyPackNotice, setAgencyPackNotice] = useState("");
   const ui = UI_TEXT[language];
+  const smartDocuments = useMemo(() => [...scannedDocuments, ...importedDocuments]
+    .sort((a, b) => b.importedAt.localeCompare(a.importedAt)), [scannedDocuments, importedDocuments]);
   const availabilityWrites = useRef<Promise<boolean>>(Promise.resolve(true));
   const documentCameraInput = useRef<HTMLInputElement>(null);
   const documentPhotoImport = useRef<HTMLInputElement>(null);
@@ -1698,7 +1711,7 @@ function acknowledgeNativeShare(id: string) {
       : "No files were ready. Check the errors below and try again.");
   }
   function rememberSmartDocument(document: SmartDocument) {
-    setSmartDocuments((current) => {
+    setImportedDocuments((current) => {
       const next = [document, ...current.filter((item) => item.id !== document.id)].slice(0, 200);
       localStorage.setItem(SMART_DOCUMENTS_KEY, JSON.stringify(next));
       return next;
@@ -1838,8 +1851,8 @@ function acknowledgeNativeShare(id: string) {
       skills: [],
       importedAt: new Date().toISOString(),
     };
-    await saveLocalFile(smartDocumentStorageKey(record), file);
-    rememberSmartDocument(record);
+    await storeScannedDocument(record, file);
+    setScannedDocuments(current => [record, ...current.filter(document => document.id !== record.id)]);
     setDocumentCategory(record.category);
     setNexusImportNotice("Photographed document saved on this device.");
   }
@@ -1999,8 +2012,18 @@ function acknowledgeNativeShare(id: string) {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SMART_DOCUMENTS_KEY) || "[]") as SmartDocument[];
-      if (Array.isArray(saved)) queueMicrotask(() => setSmartDocuments(saved.slice(0, 200)));
+      if (Array.isArray(saved)) queueMicrotask(() => setImportedDocuments(saved.slice(0, 200)));
     } catch {}
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    readScannedDocuments().then(saved => {
+      if (cancelled) return;
+      setScannedDocuments(current => [...new Map([...saved, ...current].map(row => [row.id, row])).values()]);
+    }).catch(() => {
+      if (!cancelled) setNexusImportNotice("Saved scans could not be opened on this device.");
+    });
+    return () => { cancelled = true; };
   }, []);
   useEffect(() => {
     const metadata = JSON.parse(localStorage.getItem("mateusz-dynamic-cvs") || "[]") as Array<{id:string;title:string;tags:string[]}>;
@@ -3187,7 +3210,7 @@ function acknowledgeNativeShare(id: string) {
                 <span><b>Nexus sorts files you add for analysis</b><small>Document photos stay on this device until you choose to share them.</small></span>
               </div>}
               {(nexusImportNotice || nexusImportItems.length > 0) && <section className="nexus-document-intake nexus-document-review panel" aria-label="Nexus document review">
-                {nexusImportNotice && <p className="nexus-intake-notice">{nexusImportNotice}</p>}
+                {nexusImportNotice && <p className="nexus-intake-notice" role="status">{nexusImportNotice}</p>}
                 {renderNexusImportReview()}
               </section>}
               {!offlineWorker && <details className="document-agency-action">
