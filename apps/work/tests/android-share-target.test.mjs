@@ -22,8 +22,8 @@ test("Android registers one deliberate Share Target without broad private-data p
 });
 
 test("the Android package follows the public NOSMO Work V1 version line", () => {
-  assert.match(build, /versionCode\s*=\s*10218/);
-  assert.match(build, /versionName\s*=\s*"1\.0218"/);
+  assert.match(build, /versionCode\s*=\s*10219/);
+  assert.match(build, /versionName\s*=\s*"1\.0219"/);
   assert.doesNotMatch(build, /versionName\s*=\s*"0\.2\.0"/);
 });
 
@@ -105,7 +105,9 @@ test("Android Work Camera requests a full image only on deliberate image capture
   assert.match(activity, /if \(!valid\) file\?\.delete\(\)/);
   assert.match(activity, /Camera unavailable\. Choose an image instead\./);
   assert.match(activity, /pruneCameraCache\(\)/);
-  assert.doesNotMatch(manifest, /android\.permission\.CAMERA|READ_MEDIA_IMAGES/);
+  assert.match(manifest, /android\.permission\.CAMERA/);
+  assert.doesNotMatch(manifest, /READ_MEDIA_IMAGES/);
+  assert.match(activity, /request\.resources\.contentEquals\(arrayOf\(PermissionRequest\.RESOURCE_VIDEO_CAPTURE\)\)/);
 });
 test("native chooser rejects untrusted origins, overlapping requests and file URIs", () => {
   assert.match(activity, /!bundledApp.owns\(origin\) \|\| pendingFiles != null/);

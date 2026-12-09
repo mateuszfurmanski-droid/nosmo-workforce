@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 import {emptyDiary,validateDiary,parseDiary,selectDiary,exportDiary,type DiaryDraft,type DiaryFields} from "./site-diary-model";
 import {localDay} from "./site-safety-actions";
 import {downloadSiteReport,renderSiteReport,type ReportItem} from "./site-report";
+import DictateNote from "./dictate-note";
 
 const KEY="nosmo-site-diary-drafts-v1";
 const read=()=>parseDiary(localStorage.getItem(KEY));
@@ -59,7 +60,7 @@ export default function SiteDiary(){
    <label style={field}>Object / location<input style={input} maxLength={120} value={form.object} onChange={e=>change("object",e.target.value)}/></label>
    <label style={field}>Work date<input style={input} type="date" value={form.day} onChange={e=>change("day",e.target.value)}/></label>
    <label style={field}>Personal hours (optional)<input style={input} inputMode="decimal" maxLength={5} value={form.hours} onChange={e=>change("hours",e.target.value)}/></label>
-   {textAreas.map(([key,label,maxLength])=><label style={field} key={key}>{label}<textarea style={input} maxLength={maxLength} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}
+   {textAreas.map(([key,label,maxLength])=><div key={key}><label style={field}>{label}<textarea style={input} maxLength={maxLength} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>{key==="work"&&<DictateNote onText={text=>setForm(old=>({...old,work:[old.work.trim(),text].filter(Boolean).join("\n").slice(0,maxLength)}))}/>}</div>)}
    <button type="button" className="camera-save" disabled={!ready||!form.site.trim()||!form.work.trim()} onClick={save}>{editing?"Update diary draft":"Save diary draft"}</button>
    {editing&&<button type="button" onClick={reset}>Cancel diary edit</button>}
    {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}

@@ -14,8 +14,8 @@ android {
         applicationId = "tech.nosmo.work"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10218
-        versionName = "1.0218"
+        versionCode = 10219
+        versionName = "1.0219"
         manifestPlaceholders["workAppLabel"] = "NOSMO Work"
         buildConfigField("String", "WORK_WEB_HOST", "\"${workWebHost.get()}\"")
     }
@@ -28,8 +28,8 @@ android {
     buildTypes {
         create("foldQa") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".qa"
-            manifestPlaceholders["workAppLabel"] = "NOSMO Worker QA"
+            applicationIdSuffix = ".qa.scan"
+            manifestPlaceholders["workAppLabel"] = "NOSMO Worker QA Scan"
             buildConfigField("String", "WORK_WEB_HOST", "\"work.qa.nosmo.invalid\"")
         }
         release {

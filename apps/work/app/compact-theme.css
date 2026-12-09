@@ -2412,8 +2412,7 @@
   gap: 8px;
 }
 
-.documents-photo-button,
-.document-photo-actions button {
+.documents-photo-button {
   min-height: 43px;
   display: inline-flex;
   align-items: center;
@@ -2441,13 +2440,6 @@
   max-height: 40dvh;
   width: 100%;
   object-fit: contain;
-}
-
-.document-photo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .documents-add-button input,

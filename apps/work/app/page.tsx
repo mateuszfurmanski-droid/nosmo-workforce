@@ -17,6 +17,7 @@ import LocalDocumentPhoto, { type LocalDocumentPhotoFields } from "./local-docum
 import "./dark.css";
 import "./compact-theme.css";
 import "./apps-command.css";
+import "./worker-card.css";
 import {
   Bell,
   Bot,
@@ -28,6 +29,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleUserRound,
+  ClipboardList,
   Clock3,
   DraftingCompass,
   Download,
@@ -475,6 +477,7 @@ type WorkerConnectionInvite = {
   expiresAt: string;
 };
 const SMART_DOCUMENTS_KEY = "nosmo-nexus-documents";
+const SCANNED_DOCUMENT_PREFIX = "nosmo-document-scan:";
 const WORK_CONTACTS_KEY = "nosmo-work-contacts";
 const WORK_CONTACT_TAGGING_VERSION = "agency-tags-v2";
 const NATIVE_SHARE_IDS_KEY = "nosmo-native-share-ids";
@@ -994,7 +997,6 @@ const UI_TEXT = {
     workCamera: "Work Camera",
     privateVault: "Private Vault",
     addApp: "Add App",
-    googleAccount: "Google Account",
   },
   pl: {
     askPrompt: "Czego szukasz?",
@@ -1041,7 +1043,6 @@ const UI_TEXT = {
     workCamera: "Aparat pracy",
     privateVault: "Prywatny sejf",
     addApp: "Dodaj aplikację",
-    googleAccount: "Konto Google",
   },
 } as const;
 function isThemePreset(value: string | null): value is ThemePreset {
@@ -1066,35 +1067,44 @@ function openLocalDb() {
     request.onerror = () => reject(request.error);
   });
 }
-async function saveLocalFile(key: string, value: Blob) {
+async function localFileRequest<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await openLocalDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("files", mode, mode === "readwrite" ? { durability: "strict" } : undefined);
+      try {
+        const request = action(tx.objectStore("files"));
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error ?? new Error("Local file transaction aborted"));
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+  } finally {
+    db.close();
+  }
 }
-async function readLocalFile(key: string) {
-  const db = await openLocalDb();
-  const value = await new Promise<File | undefined>((resolve, reject) => {
-    const request = db.transaction("files").objectStore("files").get(key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return value;
+async function saveLocalFile(key: string, value: Blob) {
+  await localFileRequest("readwrite", store => store.put(value, key));
+}
+function readLocalFile(key: string) {
+  return localFileRequest<File | undefined>("readonly", store => store.get(key));
 }
 async function deleteLocalFile(key: string) {
-  const db = await openLocalDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  await localFileRequest("readwrite", store => store.delete(key));
+}
+function readScannedDocuments() {
+  const keys = IDBKeyRange.bound(SCANNED_DOCUMENT_PREFIX, SCANNED_DOCUMENT_PREFIX + "\uffff");
+  return localFileRequest<SmartDocument[]>("readonly", store => store.getAll(keys));
+}
+async function storeScannedDocument(document: SmartDocument, file: File) {
+  const localCopy = new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+  // A visible document entry and its image must commit together.
+  await localFileRequest("readwrite", store => {
+    store.add(localCopy, smartDocumentStorageKey(document));
+    return store.add(document, SCANNED_DOCUMENT_PREFIX + document.id);
   });
-  db.close();
 }
 function jobsCsv(jobs: Job[]) {
   const fields: (keyof Job)[] = [
@@ -1242,10 +1252,9 @@ export default function Home() {
     [oldCv, setOldCv] = useState<File | null>(null),
     [searchModal, setSearchModal] = useState(false),
     [askNexusModal, setAskNexusModal] = useState(false),
-    [workCameraModal, setWorkCameraModal] = useState(false),
+    [workCameraModal, setWorkCameraModal] = useState<false | "photo" | "snag">(false),
     [siteSafetyModal, setSiteSafetyModal] = useState(false),
     [siteDiaryModal, setSiteDiaryModal] = useState(false),
-    [driveSetupState, setDriveSetupState] = useState<"ask" | "later" | "started">("ask"),
     [profileModal, setProfileModal] = useState(false),
     [selected, setSelected] = useState<Job | null>(null),
     [profile, setProfile] = useState<Profile>(defaultProfile),
@@ -1266,9 +1275,12 @@ export default function Home() {
     [cvToast, setCvToast] = useState<string | null>(null),
     [documentCategory, setDocumentCategory] = useState<DocumentCategory>("All"),
     [selectedJobTypes, setSelectedJobTypes] = useState<string[]>([]),
-    [smartDocuments, setSmartDocuments] = useState<SmartDocument[]>([]),
+    [importedDocuments, setImportedDocuments] = useState<SmartDocument[]>([]),
+    [scannedDocuments, setScannedDocuments] = useState<SmartDocument[]>([]),
     [documentPhoto, setDocumentPhoto] = useState<File | null>(null),
     [documentPreview, setDocumentPreview] = useState<{ file: Blob; title: string } | null>(null),
+    [documentSearch, setDocumentSearch] = useState<string | null>(null),
+    [offlineWorker, setOfflineWorker] = useState(false),
     [nexusImportItems, setNexusImportItems] = useState<NexusImportItem[]>([]),
     [nexusImportNotice, setNexusImportNotice] = useState(""),
     [integrationGuideOpen, setIntegrationGuideOpen] = useState(false),
@@ -1308,8 +1320,11 @@ export default function Home() {
     [agencyPackDraft, setAgencyPackDraft] = useState(""),
     [agencyPackNotice, setAgencyPackNotice] = useState("");
   const ui = UI_TEXT[language];
+  const smartDocuments = useMemo(() => [...scannedDocuments, ...importedDocuments]
+    .sort((a, b) => b.importedAt.localeCompare(a.importedAt)), [scannedDocuments, importedDocuments]);
   const availabilityWrites = useRef<Promise<boolean>>(Promise.resolve(true));
   const documentCameraInput = useRef<HTMLInputElement>(null);
+  const documentPhotoImport = useRef<HTMLInputElement>(null);
   const placement = agencyPlacementDetails(profile);
   const placementHasDetails = Boolean(placement.displayName && placement.primaryTrade && placement.location);
   const placementHasAvailability = Boolean(availabilityForAgency(availability, profile.availableFrom));
@@ -1361,11 +1376,9 @@ export default function Home() {
     const savedBase = themeBaseForPreset(savedPreset);
     document.documentElement.dataset.theme = savedBase;
     document.documentElement.dataset.skin = savedPreset;
-    const savedDriveSetup = localStorage.getItem("nosmo-drive-setup");
     queueMicrotask(() => {
       setTheme(savedBase);
       setThemePreset(savedPreset);
-      if (savedDriveSetup === "later" || savedDriveSetup === "started") setDriveSetupState(savedDriveSetup);
     });
   }, []);
   useEffect(() => {
@@ -1490,15 +1503,6 @@ export default function Home() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.skin = themePreset;
   }, [theme, themePreset]);
-  function configureGoogleDrive() {
-    localStorage.setItem("nosmo-drive-setup", "started");
-    setDriveSetupState("started");
-    openExternal("https://drive.google.com/drive/my-drive");
-  }
-  function remindDriveLater() {
-    localStorage.setItem("nosmo-drive-setup", "later");
-    setDriveSetupState("later");
-  }
   function openIntegrations() {
     setActive("Integrations");
   }
@@ -1707,7 +1711,7 @@ function acknowledgeNativeShare(id: string) {
       : "No files were ready. Check the errors below and try again.");
   }
   function rememberSmartDocument(document: SmartDocument) {
-    setSmartDocuments((current) => {
+    setImportedDocuments((current) => {
       const next = [document, ...current.filter((item) => item.id !== document.id)].slice(0, 200);
       localStorage.setItem(SMART_DOCUMENTS_KEY, JSON.stringify(next));
       return next;
@@ -1847,8 +1851,8 @@ function acknowledgeNativeShare(id: string) {
       skills: [],
       importedAt: new Date().toISOString(),
     };
-    await saveLocalFile(smartDocumentStorageKey(record), file);
-    rememberSmartDocument(record);
+    await storeScannedDocument(record, file);
+    setScannedDocuments(current => [record, ...current.filter(document => document.id !== record.id)]);
     setDocumentCategory(record.category);
     setNexusImportNotice("Photographed document saved on this device.");
   }
@@ -2008,8 +2012,18 @@ function acknowledgeNativeShare(id: string) {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SMART_DOCUMENTS_KEY) || "[]") as SmartDocument[];
-      if (Array.isArray(saved)) queueMicrotask(() => setSmartDocuments(saved.slice(0, 200)));
+      if (Array.isArray(saved)) queueMicrotask(() => setImportedDocuments(saved.slice(0, 200)));
     } catch {}
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    readScannedDocuments().then(saved => {
+      if (cancelled) return;
+      setScannedDocuments(current => [...new Map([...saved, ...current].map(row => [row.id, row])).values()]);
+    }).catch(() => {
+      if (!cancelled) setNexusImportNotice("Saved scans could not be opened on this device.");
+    });
+    return () => { cancelled = true; };
   }, []);
   useEffect(() => {
     const metadata = JSON.parse(localStorage.getItem("mateusz-dynamic-cvs") || "[]") as Array<{id:string;title:string;tags:string[]}>;
@@ -2082,6 +2096,11 @@ function acknowledgeNativeShare(id: string) {
     });
   }, []);
   useEffect(() => {
+    if (["work.android.nosmo.invalid", "work.qa.nosmo.invalid"].includes(window.location.hostname)) {
+      setOfflineWorker(true);
+      setAvailabilitySyncState("saved");
+      return;
+    }
     const invite = readWorkerInvite(new URL(window.location.href));
     let token = invite.token;
     if (invite.cleanUrl !== null) window.history.replaceState(window.history.state, "", invite.cleanUrl);
@@ -2350,6 +2369,7 @@ function acknowledgeNativeShare(id: string) {
     }
   }
   function syncAvailability(next: AvailabilityValue | null, availableFrom: string, currentProfile?: Profile) {
+    if (offlineWorker) return Promise.resolve(false);
     const status = availabilityForAgency(next, availableFrom);
     if (!status) return Promise.resolve(false);
     const body = currentProfile ? { ...status, ...agencyPlacementDetails(currentProfile) } : status;
@@ -2874,6 +2894,13 @@ function acknowledgeNativeShare(id: string) {
       : availability === "green" ? "Available" : "Set availability";
   const smartDocumentIds = new Set(smartDocuments.map((document) => document.id));
   const standaloneCvs = dynamicCvs.filter((cv) => !smartDocumentIds.has(cv.id));
+  const documentNeedle = documentSearch?.trim().toLowerCase() ?? "";
+  const matchesDocument = (...fields: string[]) => !documentNeedle || fields.some(value => value.toLowerCase().includes(documentNeedle));
+  const visibleDocuments = smartDocuments.filter(document =>
+    (documentCategory === "All" || document.category === documentCategory) &&
+    matchesDocument(document.title, document.fileName, document.category)
+  );
+  const visibleStandaloneCvs = standaloneCvs.filter(cv => matchesDocument(cv.title, cv.file.name));
   const documentCounts: Record<DocumentCategory, number> = {
     All: smartDocuments.length + standaloneCvs.length,
     CVs: dynamicCvs.length,
@@ -2924,17 +2951,39 @@ function acknowledgeNativeShare(id: string) {
       })}
     </div>;
   }
+  function openDocuments(search = false) {
+    setDocumentCategory("All");
+    setDocumentSearch(search ? "" : null);
+    setActive("Documents");
+  }
+  function selectDocumentPhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const photo = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!photo) return;
+    openDocuments();
+    if (!/^image\/(jpeg|png|webp)$/.test(photo.type) || !photo.size || photo.size > 25 * 1024 * 1024) {
+      setNexusImportNotice("Choose a JPG, PNG or WebP photo up to 25 MB.");
+      return;
+    }
+    setDocumentPhoto(photo);
+  }
   return (
     <main className="shell">
       <section className="work">
-        <div className="worker-nexus-bar">
-          <button aria-label="Open Ask Nexus" aria-expanded={askNexusModal} onClick={() => setAskNexusModal(true)}>
-            <img src="/nexus-logo-ui-mark-n.png" alt="NEXUS"/>
-            <span><small>ASK NEXUS</small><b>{ui.askPrompt}</b></span>
-            <ChevronDown />
-          </button>
-          <a className="worker-account-signin" href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a>
+        <div className="worker-nexus-bar worker-toolbar">
+          <div className="worker-toolbar-inner">
+            <div className="worker-brand"><span className="worker-brand-mark" aria-hidden="true" /><b>NOSMO Work</b></div>
+            <div className="worker-toolbar-actions">
+              {offlineWorker
+                ? <span className="worker-local-status">Offline</span>
+                : <a className="worker-account-signin" href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a>}
+              <button type="button" className="worker-toolbar-search" aria-label={offlineWorker ? "Search saved documents" : "Open Ask Nexus"} aria-expanded={offlineWorker ? active === "Documents" && documentSearch !== null : askNexusModal} onClick={() => offlineWorker ? openDocuments(true) : setAskNexusModal(true)}><Search /></button>
+              <button type="button" className="worker-toolbar-search" aria-label="Open Work Camera" onClick={() => setWorkCameraModal("photo")}><Camera /></button>
+            </div>
+          </div>
         </div>
+        <input ref={documentCameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={selectDocumentPhoto} />
+        {offlineWorker && <input ref={documentPhotoImport} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={selectDocumentPhoto} />}
         <header>
           <b className="mobile-title">NOSMO Work</b>
           <button className="bell">
@@ -3140,18 +3189,8 @@ function acknowledgeNativeShare(id: string) {
                   <p>{documentCounts.All} saved · CVs, cards, certificates and work evidence</p>
                 </div>
                 <div className="documents-file-actions">
-                <button className="documents-photo-button" type="button" onClick={() => documentCameraInput.current?.click()}><Camera />Photograph document</button>
-                <input ref={documentCameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={event => {
-                  const photo = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (!photo) return;
-                  if (!/^image\/(jpeg|png|webp)$/.test(photo.type) || !photo.size || photo.size > 25 * 1024 * 1024) {
-                    setNexusImportNotice("Choose a JPG, PNG or WebP photo up to 25 MB.");
-                    return;
-                  }
-                  setDocumentPhoto(photo);
-                }} />
-                <label className="documents-add-button">
+                <button className="documents-photo-button" type="button" onClick={() => documentCameraInput.current?.click()}><Camera />Scan document</button>
+                {offlineWorker ? <button className="documents-photo-button" type="button" onClick={() => documentPhotoImport.current?.click()}><Upload />Import photo</button> : <label className="documents-add-button">
                   <Upload />Add files
                   <input
                     type="file"
@@ -3162,18 +3201,19 @@ function acknowledgeNativeShare(id: string) {
                       event.currentTarget.value = "";
                     }}
                   />
-                </label>
+                </label>}
                 </div>
               </header>
-              <div className="documents-intake-note">
+              {documentSearch !== null && <label className="worker-document-search"><Search /><input aria-label="Search saved documents" autoFocus type="search" placeholder="Search saved documents" value={documentSearch} onChange={event => setDocumentSearch(event.target.value)} /></label>}
+              {!offlineWorker && <div className="documents-intake-note">
                 <Bot />
                 <span><b>Nexus sorts files you add for analysis</b><small>Document photos stay on this device until you choose to share them.</small></span>
-              </div>
+              </div>}
               {(nexusImportNotice || nexusImportItems.length > 0) && <section className="nexus-document-intake nexus-document-review panel" aria-label="Nexus document review">
-                {nexusImportNotice && <p className="nexus-intake-notice">{nexusImportNotice}</p>}
+                {nexusImportNotice && <p className="nexus-intake-notice" role="status">{nexusImportNotice}</p>}
                 {renderNexusImportReview()}
               </section>}
-              <details className="document-agency-action">
+              {!offlineWorker && <details className="document-agency-action">
                 <summary><MessageCircle /><span><b>Agency document request</b><small>Prepare a controlled reply only when a recruiter asks</small></span><ChevronDown /></summary>
                 <div>
                   <p>Nexus can read the recruiter&apos;s screenshot. You approve every document and private detail before WhatsApp opens.</p>
@@ -3182,7 +3222,7 @@ function acknowledgeNativeShare(id: string) {
                     <button type="button" onClick={openAgencyPackManual}>Prepare manually</button>
                   </span>
                 </div>
-              </details>
+              </details>}
               <nav className="document-categories" aria-label="Document categories">
                 {(["All", "CVs", "Cards & licences", "Certificates & training", "ID / Right to Work", "Other"] as DocumentCategory[]).map((category) => {
                   const count = documentCounts[category];
@@ -3199,7 +3239,7 @@ function acknowledgeNativeShare(id: string) {
                   <label><Upload/><span><b>Import ready CV</b><small>PDF, DOC, DOCX, TXT, RTF or ODT</small></span><input type="file" accept=".pdf,.doc,.docx,.txt,.rtf,.odt,application/pdf,text/plain" onChange={(event) => { importReadyCv(event.target.files?.[0]); event.currentTarget.value = ""; }}/></label>
                 </div>
                 <div className="cv-document-list panel">
-                  {dynamicCvs.map((cv) => (
+                  {dynamicCvs.filter(cv => matchesDocument(cv.title, cv.file.name)).map((cv) => (
                     <article key={cv.id}>
                       <i><FileText/></i>
                       <span className="cv-document-copy"><b>{cv.title}</b><small>{cv.file.name} · Private on this device</small><span>{cv.tags.map((tag) => <em key={tag}>{tag}</em>)}</span></span>
@@ -3211,14 +3251,15 @@ function acknowledgeNativeShare(id: string) {
               </section>}
               {documentCategory !== "CVs" && <section className="document-register panel">
                 <div className="panel-head"><h2>{documentCategory === "All" ? "All documents" : documentCategory}</h2><p>Private files stored in your NOSMO Work record.</p></div>
-                {smartDocuments.filter((document) => documentCategory === "All" || document.category === documentCategory).map((document) => {
+                {visibleDocuments.map((document) => {
                   const status = nexusDocumentStatus(document.status);
                   const detail = [nexusDocumentLabel(document.documentType), document.issuer, document.expiryDate ? `expires ${document.expiryDate}` : "", document.documentNumberMasked].filter(Boolean).join(" · ");
                   return <button key={document.id} className="smart-document-row" onClick={() => void openSmartDocument(document)}>
                     <Bot/><span><b>{document.title}</b><small>{detail || document.fileName}</small></span><em className={status === "EXPIRING" ? "pill amber" : status === "EXPIRED" ? "pill red" : status === "SAVED" ? "pill grey" : "pill green"}>{status}</em><ChevronRight/>
                   </button>;
                 })}
-                {documentCategory === "All" && standaloneCvs.map((cv) => <button key={`all-${cv.id}`} onClick={() => { const url=URL.createObjectURL(cv.file); const link=window.document.createElement("a"); link.href=url; link.target="_blank"; link.rel="noopener noreferrer"; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }}><FileText/><span><b>{cv.title}</b><small>CV · {cv.file.name} · saved on this device</small></span><em className="pill green">READY</em><ChevronRight/></button>)}
+                {documentCategory === "All" && visibleStandaloneCvs.map((cv) => <button key={`all-${cv.id}`} onClick={() => { const url=URL.createObjectURL(cv.file); const link=window.document.createElement("a"); link.href=url; link.target="_blank"; link.rel="noopener noreferrer"; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }}><FileText/><span><b>{cv.title}</b><small>CV · {cv.file.name} · saved on this device</small></span><em className="pill green">READY</em><ChevronRight/></button>)}
+                {documentNeedle && documentCounts[documentCategory] > 0 && !visibleDocuments.length && (documentCategory !== "All" || !visibleStandaloneCvs.length) && <p className="worker-document-empty" role="status">No matching documents.</p>}
                 {documentCounts[documentCategory] === 0 && <div className="empty"><FileText/><b>No documents saved here yet</b><small>Photograph a document or add an existing file.</small></div>}
               </section>}
             </>
@@ -3285,7 +3326,7 @@ function acknowledgeNativeShare(id: string) {
           )}
           {active === "Worker Card" && (
             <>
-              <section className="profile panel">
+              <section className="profile panel worker-profile">
                 <div className="profile-top">
                   <label className="profile-photo-picker" title="Add or change profile photo">
                     <span className="profile-photo-circle">
@@ -3310,7 +3351,7 @@ function acknowledgeNativeShare(id: string) {
                   </div>
                   <div className="profile-actions">
                     <button onClick={() => setProfileModal(true)}>Edit</button>
-                    <button className="share-profile" onClick={shareWorkCard}><Send/>Share</button>
+                    {profile.name && <button className="share-profile" onClick={shareWorkCard}><Send/>Share</button>}
                   </div>
                 </div>
                 {profilePhotoNotice && <div className="profile-photo-notice" role="status"><Check />{profilePhotoNotice}</div>}
@@ -3351,9 +3392,7 @@ function acknowledgeNativeShare(id: string) {
                 <section className="availability-command" aria-labelledby="availability-command-title">
                   <div className="availability-command-head">
                     <div>
-                      <small>LIVE WORK STATUS</small>
                       <h3 id="availability-command-title">Availability</h3>
-                      <p>One status. Connected agencies update automatically.</p>
                     </div>
                     <div className="availability-picker card-availability-picker">
                       <button type="button" className="availability-led-trigger" aria-haspopup="menu" aria-expanded={availabilityMenu === "card"} onClick={() => setAvailabilityMenu(availabilityMenu === "card" ? null : "card")}>
@@ -3366,34 +3405,26 @@ function acknowledgeNativeShare(id: string) {
                       </div>}
                     </div>
                   </div>
-                  <div className={`availability-sync-row ${availabilitySyncState}`} role="status">
+                  {!offlineWorker && availabilitySyncState !== "saved" && <div className={`availability-sync-row ${availabilitySyncState}`} role="status">
                     <ShieldCheck />
                     <span>
                       <b>{availabilitySyncState === "synced"
                         ? `Shared with ${connectedAgencies.length} connected agenc${connectedAgencies.length === 1 ? "y" : "ies"}`
-                        : availabilitySyncState === "saved"
-                          ? "Saved on this device"
-                          : availabilitySyncState === "loading"
-                            ? "Updating status..."
-                            : availabilitySyncState === "sign-in-required"
-                              ? "Sign in for agency sync"
-                              : "Agency sync unavailable"}</b>
+                        : availabilitySyncState === "loading"
+                          ? "Updating status..."
+                          : availabilitySyncState === "sign-in-required"
+                            ? "Sign in for agency sync"
+                            : "Agency sync unavailable"}</b>
                       <small>{availabilitySyncState === "synced"
                         ? `${connectedAgencies.map((agency) => agency.name).join(", ")}${availabilitySyncedAt ? ` · updated ${new Date(availabilitySyncedAt).toLocaleString("en-GB")}` : ""}`
-                        : availabilitySyncState === "saved"
-                          ? "No agency connected yet."
-                          : availabilitySyncState === "sign-in-required"
-                            ? "Your device status is unchanged."
-                            : availabilitySyncState === "error"
-                              ? "Your device status is unchanged."
-                              : "No message is sent."}</small>
+                        : "Your status is saved on this device."}</small>
                     </span>
                     {availabilitySyncState === "sign-in-required"
                       ? <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Sign in</a>
                       : availabilitySyncState === "error"
                         ? <button type="button" disabled={!placementHasAvailability} onClick={() => void syncAvailability(availability, profile.availableFrom, placementHasDetails ? profile : undefined)}>Retry</button>
                         : null}
-                  </div>
+                  </div>}
                   {availabilitySyncState === "synced" && connectedAgencies.length > 0 && (
                     <details className="worker-card-details">
                       <summary><span><b>Connected agencies</b><small>Manage recruiter-safe access</small></span><ChevronDown /></summary>
@@ -3410,8 +3441,13 @@ function acknowledgeNativeShare(id: string) {
                   )}
                   {connectionNotice && <small className="worker-connection-notice" role="status">{connectionNotice}</small>}
                 </section>
+                <div className="worker-card-actions">
+                  <button type="button" onClick={() => documentCameraInput.current?.click()}><FileText /><span>Scan document</span></button>
+                  <button type="button" onClick={() => setActive("Easy Work Mode")}><Camera /><span>Easy Work Mode</span></button>
+                  <button type="button" onClick={() => openDocuments()}><FolderOpen /><span>Documents<small>{documentCounts.All ? `${documentCounts.All} saved` : "Open saved files"}</small></span><ChevronRight /></button>
+                </div>
                 <details className="worker-card-details">
-                  <summary><span><b>Work profile</b><small>Preferences, skills, projects and references</small></span><ChevronDown /></summary>
+                  <summary><span><b>Work profile</b></span><ChevronDown /></summary>
                   <div className="fields">
                   {[
                     ["Email", profile.email],
@@ -3431,6 +3467,18 @@ function acknowledgeNativeShare(id: string) {
                 </details>
               </section>
             </>
+          )}
+          {active === "Easy Work Mode" && (
+            <section className="worker-easy-mode" aria-labelledby="easy-mode-title">
+              <div><h1 id="easy-mode-title">Easy Work Mode</h1><button type="button" onClick={() => setActive("Apps")}>All apps</button></div>
+              <div className="worker-card-actions">
+                <button type="button" onClick={() => setWorkCameraModal("photo")}><Camera /><span>{ui.workCamera}<small>Photo, level and note</small></span></button>
+                <button type="button" onClick={() => setWorkCameraModal("snag")}><ClipboardList /><span>Snag List</span></button>
+                <button type="button" onClick={() => setSiteDiaryModal(true)}><CalendarDays /><span>Site Diary</span></button>
+                <button type="button" onClick={() => documentCameraInput.current?.click()}><FileText /><span>Scan document</span></button>
+                <button type="button" onClick={() => setSiteSafetyModal(true)}><ShieldCheck /><span>Site Safety</span></button>
+              </div>
+            </section>
           )}
           {active === "Apps" && (
             <section className="nexus-command-page" aria-labelledby="apps-command-title">
@@ -3466,10 +3514,12 @@ function acknowledgeNativeShare(id: string) {
                     />
                   </span>
                 </label>
-                <button type="button" className="nexus-command-module" onClick={()=>{setWorkCameraModal(true)}}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={() => setWorkCameraModal("photo")}><i className="nexus-command-icon"><Camera/></i><span>{ui.workCamera}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>setSiteSafetyModal(true)}><i className="nexus-command-icon"><ShieldCheck/></i><span>Site Safety</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>setSiteDiaryModal(true)}><i className="nexus-command-icon"><CalendarDays/></i><span>Site Diary</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
                 <button type="button" className="nexus-command-module" onClick={()=>{setDocumentCategory("ID / Right to Work");setActive("Documents")}}><i className="nexus-command-icon"><ShieldCheck/></i><span>{ui.privateVault}</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={() => setActive("Easy Work Mode")}><i className="nexus-command-icon"><Camera/></i><span>Easy Work Mode</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
+                <button type="button" className="nexus-command-module" onClick={() => setWorkCameraModal("snag")}><i className="nexus-command-icon"><ClipboardList/></i><span>Snag List</span><em className="nexus-command-signal is-core" aria-hidden="true"/></button>
               </section>
 
               <details className="nexus-command-disclosure">
@@ -3498,7 +3548,7 @@ function acknowledgeNativeShare(id: string) {
 
               <section className="nexus-command-manage" aria-label="App and import settings">
                 <button type="button" onClick={openIntegrations}><i><Plus/></i><span><b>{ui.manageApps}</b><small>{ui.manageAppsHelp}</small></span><ChevronRight/></button>
-                {(driveSetupState === "later" || driveSetupState === "started") && <button type="button" onClick={configureGoogleDrive}><i><CircleUserRound/></i><span><b>{ui.googleAccount}</b><small>{driveSetupState === "started" ? "Connected" : "Setup incomplete"}</small></span><ChevronRight/></button>}
+                <button type="button" onClick={() => openExternal("https://drive.google.com/drive/my-drive")}><i><img src="/app-icons/drive.svg" alt="" width="18" height="18"/></i><span><b>Google Drive</b></span><ChevronRight/></button>
               </section>
 
               <footer className="nexus-command-privacy"><ShieldCheck/><span>{ui.privateLauncher}</span></footer>
@@ -3784,12 +3834,12 @@ function acknowledgeNativeShare(id: string) {
       </section>
       <nav className="bottom-nav worker-bottom-nav">
         <button className={active === "Worker Card" ? "on" : ""} onClick={() => setActive("Worker Card")}><CircleUserRound/>{ui.workerCard}</button>
-        <button className={active === "Documents" ? "on" : ""} onClick={() => setActive("Documents")}><FileText/>{ui.documents}</button>
+        <button className={active === "Documents" ? "on" : ""} onClick={() => openDocuments()}><FileText/>{ui.documents}</button>
         <button className={active === "Applications" || active === "Employers" ? "on" : ""} onClick={() => setActive("Applications")}><BriefcaseBusiness/>{ui.jobs}</button>
-        <button className={active === "Apps" ? "on" : ""} onClick={() => setActive("Apps")}><Smartphone/>{ui.appsTitle}</button>
+        <button className={active === "Apps" || active === "Easy Work Mode" ? "on" : ""} onClick={() => setActive("Apps")}><Smartphone/>{ui.appsTitle}</button>
         <button className={active === "Settings" || active === "Integrations" ? "on" : ""} onClick={() => setActive("Settings")}><Settings/>{ui.settingsTitle}</button>
       </nav>
-      {documentPhoto && <LocalDocumentPhoto file={documentPhoto} onSave={fields => saveDocumentPhoto(documentPhoto, fields)} onClose={() => setDocumentPhoto(null)} />}
+      {documentPhoto && <LocalDocumentPhoto file={documentPhoto} onSave={saveDocumentPhoto} onClose={() => setDocumentPhoto(null)} />}
       {documentPreview && <div className="backdrop" onMouseDown={() => setDocumentPreview(null)}>
         <section className="modal document-photo-modal" role="dialog" aria-modal="true" aria-label={documentPreview.title} onMouseDown={event => event.stopPropagation()}>
           <SitePhotoViewer blob={documentPreview.file} alt={documentPreview.title} onClose={() => setDocumentPreview(null)} />
@@ -3951,12 +4001,9 @@ function acknowledgeNativeShare(id: string) {
       {workCameraModal && (
         <div className="backdrop" onMouseDown={() => setWorkCameraModal(false)}>
           <section className="work-camera-modal" role="dialog" aria-modal="true" aria-label={ui.workCamera} onMouseDown={(e) => e.stopPropagation()}>
-            <header><div><small>NOSMO WORK CAMERA</small><h2>Work photos only</h2></div><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
-            <p>Take photos of site progress, defects, documents, materials or tools. Nothing is uploaded to NOSMO.</p>
-            {driveSetupState === "ask" && <div className="drive-setup-question"><img src="/app-icons/drive.svg" alt="Google Drive"/><div><b>Configure Google Drive?</b><p>You can keep a separate cloud copy of your NOSMO work photos.</p></div><div className="drive-setup-actions"><button onClick={configureGoogleDrive}>Yes, configure now</button><button onClick={remindDriveLater}>Remind me later</button></div></div>}
-            {driveSetupState === "started" && <div className="drive-setup-status"><img src="/app-icons/drive.svg" alt=""/><span>Google Drive setup was opened. Photos stay local until a real connection is confirmed.</span></div>}
-            <SiteEvidence/>
-            <small className="camera-privacy"><ShieldCheck/>Photos are stored locally in this browser. Download important originals before clearing app data; no automatic sharing.</small>
+            <header><h2>{ui.workCamera}</h2><button aria-label="Close Work Camera" onClick={() => setWorkCameraModal(false)}><X/></button></header>
+            <SiteEvidence initialSnag={workCameraModal === "snag"}/>
+            <small className="camera-privacy"><ShieldCheck/>Photos stay on this device. Export a copy before clearing app data.</small>
           </section>
         </div>
       )}

@@ -4,6 +4,7 @@ import test from "node:test";
 
 const pageSource = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
 const themeStyles = await readFile(new URL("../app/compact-theme.css", import.meta.url), "utf8");
+const workerCard = await readFile(new URL("../app/worker-card.css", import.meta.url), "utf8");
 
 test("offers and persists all six NOSMO colour systems", () => {
   for (const name of ["Midnight Black", "Nexus Blue", "Eco Green", "Silent Gold", "Windows Grey", "Architect White"]) {
@@ -20,7 +21,8 @@ test("offers and persists all six NOSMO colour systems", () => {
 });
 
 test("themes also control Ask Nexus and the five-item dock", () => {
-  assert.match(themeStyles, /\[data-skin\] \.worker-nexus-bar > button\s*\{[^}]*background:\s*var\(--surface\)[^}]*box-shadow:\s*inset 0 3px var\(--accent\)/s);
+  assert.match(workerCard, /\.worker-toolbar-search,\s*\.worker-toolbar \.worker-account-signin\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--accent\)/s);
+  assert.match(workerCard, /\.worker-brand-mark\s*\{[^}]*background:\s*var\(--accent\)/s);
   assert.match(themeStyles, /\[data-skin\] \.bottom-nav\.worker-bottom-nav\s*\{[^}]*background:\s*var\(--surface\)/s);
   assert.match(themeStyles, /\[data-skin\] \.worker-bottom-nav button\.on::before\s*\{[^}]*background:\s*var\(--accent\)/s);
   assert.match(themeStyles, /\.bottom-nav\.worker-bottom-nav\s*\{[^}]*height:\s*82px[^}]*box-shadow:\s*0 -8px 24px var\(--shadow\)/s);

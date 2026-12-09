@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -56,6 +57,28 @@ class MainActivity : ComponentActivity() {
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
     private var pendingReviewDocument: Pair<String, JavaScriptReplyProxy>? = null
+    private val dictation = WorkDictation(this)
+    private var pendingVideo: PermissionRequest? = null
+    private var pendingPhotoPermission = false
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val approved = granted && bundledApp.owns(webView.url?.let(Uri::parse))
+        val video = pendingVideo
+        pendingVideo = null
+        if (video != null) {
+            if (approved) video.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else video.deny()
+        }
+        if (pendingPhotoPermission) {
+            pendingPhotoPermission = false
+            if (!approved || !launchWorkCamera()) {
+                pendingFiles?.onReceiveValue(null)
+                pendingFiles = null
+                Toast.makeText(this, "Camera unavailable. You can import a photo.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun hasCameraPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private val createReviewDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val (payload, reply) = pendingReviewDocument ?: return@registerForActivityResult
@@ -127,6 +150,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.allowContentAccess = true
             settings.setGeolocationEnabled(true)
@@ -134,6 +158,11 @@ class MainActivity : ComponentActivity() {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(this, "NosmoDictation", setOf(bundledApp.origin)) { view, message, sourceOrigin, isMainFrame, reply ->
+                    if (isMainFrame && bundledApp.owns(sourceOrigin) && bundledApp.owns(view.url?.let(Uri::parse))) {
+                        dictation.receive(message.data, reply)
+                    }
+                }
                 WebViewCompat.addWebMessageListener(this, "NosmoAndroid", setOf(bundledApp.origin)) { _, message, sourceOrigin, isMainFrame, _ ->
                     val id = message.data
                     if (isMainFrame && bundledApp.owns(sourceOrigin) && id != null &&
@@ -184,6 +213,23 @@ class MainActivity : ComponentActivity() {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    if (!bundledApp.owns(request.origin) || !bundledApp.owns(url?.let(Uri::parse)) ||
+                        !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) ||
+                        pendingVideo != null || pendingPhotoPermission
+                    ) {
+                        request.deny()
+                    } else if (hasCameraPermission()) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else {
+                        pendingVideo = request
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingVideo === request) pendingVideo = null
+                }
                 override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
                     if (!bundledApp.owns(Uri.parse(origin)) || !bundledApp.owns(url?.let(Uri::parse)) || pendingLocation != null) {
                         callback.invoke(origin, false, false)
@@ -208,6 +254,11 @@ class MainActivity : ComponentActivity() {
                     pendingFiles = filePathCallback
                     val accepted = fileChooserParams.acceptTypes.flatMap { it.split(",") }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
                     if (fileChooserParams.isCaptureEnabled && accepted.isNotEmpty() && accepted.all { it.startsWith("image/") }) {
+                        if (!hasCameraPermission() && pendingVideo == null) {
+                            pendingPhotoPermission = true
+                            cameraPermission.launch(Manifest.permission.CAMERA)
+                            return true
+                        }
                         if (launchWorkCamera()) return true
                         Toast.makeText(this@MainActivity, "Camera unavailable. Choose an image instead.", Toast.LENGTH_SHORT).show()
                     }
@@ -580,7 +631,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        dictation.pause()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        dictation.close()
+        pendingVideo?.deny()
+        pendingVideo = null
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null
         pendingCameraFile?.delete()

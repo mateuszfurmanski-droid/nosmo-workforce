@@ -135,9 +135,10 @@ try:
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".nexus-command-head h1"))
     modules = driver.find_elements(By.CSS_SELECTOR, '[aria-label="Work tools"] .nexus-command-module')
-    assert len(modules) == 6, [module.text for module in modules]
+    assert len(modules) == 8, [module.text for module in modules]
     module_labels = [module.text.strip() for module in modules]
     assert module_labels[2:5] == ["Work Camera", "Site Safety", "Site Diary"], module_labels
+    assert module_labels[-2:] == ["Easy Work Mode", "Snag List"], module_labels
 
     def open_tool(name, selector):
         driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[3].click()
@@ -147,12 +148,14 @@ try:
         return wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, selector))
 
     gallery_selector = '[aria-label="Site photo evidence"]'
-    gallery = open_tool("Work Camera", gallery_selector)
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Open Work Camera"]').click()
+    gallery = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, gallery_selector))
     fixture = ARTIFACTS / "test-site-evidence.png"
     import base64
     fixture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII="))
-    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
-    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    driver.execute_script("arguments[0].open=true", gallery.find_element(By.CSS_SELECTOR, ".site-photo-details"))
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Site / project"]').send_keys("QA Site A")
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Object / location"]').send_keys("Door D-017")
     from selenium.webdriver.support.ui import Select
     Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("before")
     gallery.find_element(By.CSS_SELECTOR, "textarea").send_keys("QA evidence")
@@ -165,7 +168,10 @@ try:
     wait.until(lambda browser: "Saved on this device." in gallery.text)
     driver.refresh()
     settled()
-    gallery = open_tool("Work Camera", gallery_selector)
+    easy_mode = open_tool("Easy Work Mode", ".worker-easy-mode")
+    easy_camera = easy_mode.find_element(By.XPATH, ".//button[contains(., 'Work Camera')]")
+    easy_camera.click()
+    gallery = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, gallery_selector))
     wait.until(lambda browser: "Door D-017" in gallery.text)
     assert "QA evidence" in gallery.text
     inspect = gallery.find_element(By.CSS_SELECTOR, 'button[aria-label="Inspect photo: Door D-017"]')
@@ -174,8 +180,9 @@ try:
     driver.execute_script("arguments[0].click()", viewer.find_element(By.CSS_SELECTOR, '[aria-label="Zoom in"]'))
     wait.until(lambda browser: viewer.find_element(By.TAG_NAME, "output").text == "150%")
     driver.execute_script("arguments[0].click()", viewer.find_element(By.XPATH, ".//button[.='Close photo']"))
-    gallery.find_elements(By.CSS_SELECTOR, "input")[0].send_keys("QA Site A")
-    gallery.find_elements(By.CSS_SELECTOR, "input")[1].send_keys("Door D-017")
+    driver.execute_script("arguments[0].open=true", gallery.find_element(By.CSS_SELECTOR, ".site-photo-details"))
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Site / project"]').send_keys("QA Site A")
+    gallery.find_element(By.CSS_SELECTOR, '[aria-label="Object / location"]').send_keys("Door D-017")
     Select(gallery.find_elements(By.CSS_SELECTOR, "select")[0]).select_by_value("after")
     upload = gallery.find_elements(By.CSS_SELECTOR, 'input[type="file"]')[1]
     driver.execute_script("arguments[0].style.display='block'", upload)
@@ -184,7 +191,7 @@ try:
     wait.until(lambda browser: save.is_enabled())
     driver.execute_script("arguments[0].click()", save)
     wait.until(lambda browser: "Site gallery (2)" in gallery.text)
-    compare = gallery.find_element(By.TAG_NAME, "details")
+    compare = gallery.find_element(By.CSS_SELECTOR, ".site-photo-comparison")
     driver.execute_script("arguments[0].open=true", compare)
     choices = compare.find_elements(By.TAG_NAME, "select")
     Select(choices[0]).select_by_index(1)
@@ -220,25 +227,95 @@ try:
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
     wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, ".documents-page-head"))
     assert "CSCS Skilled Worker" not in driver.find_element(By.CSS_SELECTOR, ".document-register").text
-    camera = driver.find_element(By.CSS_SELECTOR, ".documents-file-actions input[capture=environment]")
+    camera = driver.find_element(By.CSS_SELECTOR, "input[capture=environment]")
     driver.execute_script("arguments[0].hidden=false", camera)
     camera.send_keys(str(fixture.resolve()))
     document_form = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, "form.document-photo-modal"))
-    document_form.find_element(By.CSS_SELECTOR, "input[type=text], input:not([type])").send_keys("QA CSCS photo")
-    Select(document_form.find_element(By.TAG_NAME, "select")).select_by_value("cscs_card")
+    document_name = document_form.find_element(By.CSS_SELECTOR, "input[required]")
+    wait.until(lambda browser: browser.execute_script(
+        'return document.querySelector(".document-scan-preview img")?.naturalWidth > 0'
+    ))
     save_document = document_form.find_element(By.CSS_SELECTOR, 'button[type="submit"]')
+    assert not save_document.is_enabled()
+    disabled_color = save_document.value_of_css_property("background-color")
+    document_name.send_keys(" QA ")
+    assert not save_document.is_enabled()
+    document_name.clear()
+    document_name.send_keys("QAS")
     wait.until(lambda browser: save_document.is_enabled())
-    driver.execute_script("arguments[0].click()", save_document)
+    assert save_document.value_of_css_property("background-color") == "rgba(40, 104, 223, 1)"
+    assert save_document.value_of_css_property("background-color") != disabled_color
+    assert save_document.text == "Save" and save_document.rect["width"] >= 84
+    document_name.clear()
+    document_name.send_keys("QA CSCS photo")
+    Select(document_form.find_element(By.TAG_NAME, "select")).select_by_value("cscs_card")
+    driver.execute_script("""
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function(value, key) {
+        if (typeof key === 'string' && key.startsWith('nosmo-document-scan:')) {
+          IDBObjectStore.prototype.add = add;
+          throw new DOMException('Simulated storage fault', 'QuotaExceededError');
+        }
+        return add.call(this, value, key);
+      };
+    """)
+    save_document.click()
+    wait.until(lambda browser: "Your photo is still here" in document_form.find_element(By.CSS_SELECTOR, '[role="alert"]').text)
+    assert document_name.get_attribute("value") == "QA CSCS photo"
+    assert document_form.find_element(By.CSS_SELECTOR, ".document-scan-preview img").is_displayed()
+    assert not driver.find_elements(By.CSS_SELECTOR, ".smart-document-row")
+    save_document.click()
     wait.until(lambda browser: "Photographed document saved on this device." in browser.find_element(By.TAG_NAME, "body").text)
     driver.refresh()
     settled()
     driver.find_elements(By.CSS_SELECTOR, ".worker-bottom-nav button")[1].click()
     saved_document = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".smart-document-row"))
     assert "QA CSCS photo" in saved_document.text and "SAVED" in saved_document.text, saved_document.text
+    assert len(driver.find_elements(By.CSS_SELECTOR, ".smart-document-row")) == 1
     driver.execute_script("arguments[0].click()", saved_document)
     preview = wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, '[aria-label="Photo viewer"]'))
     assert preview.find_element(By.TAG_NAME, "img").get_attribute("alt") == "QA CSCS photo"
     driver.execute_script("arguments[0].click()", preview.find_element(By.XPATH, ".//button[.='Close photo']"))
+
+    snag_list = open_tool("Snag List", gallery_selector)
+    driver.execute_script("""
+      const responses = ['Level 2, Room 204', 'Door binds at the head', 'Missing fixing on the hinge', 'Repair the header'];
+      window.NosmoDictation = {
+        onmessage: null,
+        postMessage(message) {
+          if (message === 'en-GB') {
+            setTimeout(() => this.onmessage?.({data: JSON.stringify({text: responses.shift()})}), 20);
+          }
+        },
+      };
+    """)
+    location = snag_list.find_element(By.CSS_SELECTOR, "input[required]")
+    snag_list.find_element(By.CSS_SELECTOR, 'input[list="snag-projects"]').send_keys("QA Refurb")
+    snag_list.find_element(By.XPATH, ".//button[.='Dictate location']").click()
+    wait.until(lambda browser: location.get_attribute("value") == "Level 2, Room 204")
+    for description in ("Door binds at the head", "Missing fixing on the hinge", "Repair the header"):
+        if description == "Repair the header":
+            location.clear()
+            location.send_keys("Ground floor, Lobby")
+        capture = snag_list.find_element(By.CSS_SELECTOR, 'input[capture="environment"]')
+        driver.execute_script("arguments[0].style.display='block'", capture)
+        capture.send_keys(str(fixture.resolve()))
+        wait.until(lambda browser: snag_list.find_element(By.TAG_NAME, "textarea").get_attribute("value") == description)
+        snag_save = snag_list.find_element(By.CSS_SELECTOR, ".camera-save")
+        wait.until(lambda browser: snag_save.is_enabled())
+        driver.execute_script("arguments[0].click()", snag_save)
+        wait.until(lambda browser: "Snag saved in" in snag_list.text)
+        assert location.get_attribute("value") != ""
+    driver.refresh()
+    settled()
+    snag_list = open_tool("Snag List", gallery_selector)
+    wait.until(lambda browser: "Snag List (3)" in snag_list.text)
+    assert len(snag_list.find_elements(By.CSS_SELECTOR, "table")) == 2
+    assert [caption.text for caption in snag_list.find_elements(By.CSS_SELECTOR, "caption")] == [
+        "QA Refurb · Ground floor, Lobby", "QA Refurb · Level 2, Room 204"
+    ]
+    assert [len(table.find_elements(By.CSS_SELECTOR, "tbody tr")) for table in snag_list.find_elements(By.CSS_SELECTOR, "table")] == [1, 2]
+    driver.find_element(By.CSS_SELECTOR, '[aria-label="Close Work Camera"]').click()
 
     safety_selector = '[aria-label="Site Safety draft register"]'
     safety = open_tool("Site Safety", safety_selector)
