@@ -98,3 +98,15 @@ Security work is complete only when all of the following are evidenced for Work 
 3. The deployed Web version and canonical repository baselines are not aligned.
 
 Do not solve these blockers by adding stronger privacy wording alone. Verify the code and data paths, implement the security behavior, then update the UI wording.
+
+
+## Initial source review (partial; main branch)
+
+This is a limited code-path review, not a complete security audit. It was checked against repository `main` at commit `92532e70867d36ce33d4d2e832255c77da044d1f` on 10 December 2026:
+
+- In `apps/work/app/worker-server.ts`, the Work server serializes worker/person and work-profile data with `JSON.stringify` and writes it to Postgres `jsonb` columns (`nexus_pm_people.record_json` and `nexus_person_work_profiles.record_json`). The reviewed paths therefore expose plaintext to the application/server and database query layer; database-provider disk encryption, if enabled, would not be E2EE. We have not verified the provider's encryption-at-rest or transport configuration.
+- In Agency runtime onboarding, `apps/agency/runtime/api/person-card/onboarding/[...path].js` writes person/work-profile JSON into the same JSONB tables. The availability endpoint reads and updates `record_json` in `apps/agency/runtime/api/person-card/onboarding/availability.js`. This is further evidence that this path is server-readable; it is not proof about every Agency route or the deployed build.
+- The Work server uses a SHA-256 digest for an identity lookup. Hashing an identifier is not encryption of the profile or document data and does not make those JSON records unreadable to the server.
+- A repository-wide code search for `crypto.subtle encrypt` returned no matches. This search alone cannot rule out other libraries, native code, generated assets or deployment-side encryption, so inspect dependencies and all storage paths before concluding there is no encryption anywhere.
+
+**Current conclusion:** The reviewed Worker–Agency profile/availability persistence path is not end-to-end encrypted in the checked source. Do not tell users that NOSMO cannot read these fields or that they exist only on the phone. First reconcile this source with the live V1.0218 screens, inventory every data path, verify platform TLS and provider at-rest encryption, then design and implement field/document encryption and recipient key sharing. This document records a security gap and target requirements; it does not itself encrypt data.
